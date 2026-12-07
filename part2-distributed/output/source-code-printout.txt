@@ -1,0 +1,1883 @@
+===== Weather Alert Notification Hub — Source Code Printout =====
+Generated: Fri Dec  4 23:51:27 PST 2026
+
+
+========== src/main/java/org/cs5800/weatheralert/WeatherAlertApplication.java ==========
+
+package org.cs5800.weatheralert;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.autoconfigure.amqp.RabbitAutoConfiguration;
+
+/**
+ * Spring Boot entry point for the Weather Alert Notification Hub.
+ * RabbitMQ auto-config is excluded by default; re-enabled when app.demo-mode=false
+ * via {@link org.cs5800.weatheralert.config.RabbitAutoConfig}.
+ */
+@SpringBootApplication(exclude = RabbitAutoConfiguration.class)
+public class WeatherAlertApplication {
+
+    public static void main(String[] args) {
+        SpringApplication.run(WeatherAlertApplication.class, args);
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/WeatherAlertDriver.java ==========
+
+package org.cs5800.weatheralert;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.cs5800.weatheralert.config.AppSettings;
+import org.cs5800.weatheralert.domain.AlertFactory;
+import org.cs5800.weatheralert.domain.AlertSeverity;
+import org.cs5800.weatheralert.domain.Subscription;
+import org.cs5800.weatheralert.domain.SubscriptionRepository;
+import org.cs5800.weatheralert.domain.Threshold;
+import org.cs5800.weatheralert.domain.WeatherAlert;
+import org.cs5800.weatheralert.gateway.CachingWeatherProviderProxy;
+import org.cs5800.weatheralert.gateway.OpenMeteoWeatherAdapter;
+import org.cs5800.weatheralert.gateway.WeatherProvider;
+import org.cs5800.weatheralert.gateway.WeatherSnapshot;
+import org.cs5800.weatheralert.messaging.InMemoryMessageBroker;
+import org.cs5800.weatheralert.messaging.NotificationAlertConsumer;
+import org.cs5800.weatheralert.notify.ChannelNotificationSender;
+import org.cs5800.weatheralert.notify.EmailChannel;
+import org.cs5800.weatheralert.notify.NotificationChannelRegistry;
+import org.cs5800.weatheralert.notify.PushChannel;
+import org.cs5800.weatheralert.notify.SmsChannel;
+import org.cs5800.weatheralert.patterns.AlertOrchestratorFacade;
+import org.cs5800.weatheralert.patterns.TemperatureThresholdObserver;
+import org.cs5800.weatheralert.patterns.TemperatureThresholdSubject;
+
+import java.time.Instant;
+import java.util.List;
+
+/**
+ * Homework-style scripted demo that runs via the Facade without needing HTTP.
+ * Attempts a live Open-Meteo call; falls back to sample data on failure.
+ */
+public final class WeatherAlertDriver {
+
+    private WeatherAlertDriver() {
+    }
+
+    public static void main(String[] args) {
+        System.out.println("=== Weather Alert Notification Hub — Driver Demo ===");
+        System.out.println();
+
+        AppSettings settings = new AppSettings(
+                true, 0.0, 35.0, 60_000L,
+                "weather.alerts", "weather.notifications", "alert.created");
+
+        ObjectMapper mapper = new ObjectMapper();
+        OpenMeteoWeatherAdapter adapter = new OpenMeteoWeatherAdapter(
+                mapper, "https://api.open-meteo.com/v1/forecast");
+        WeatherProvider liveOrFallback = wrapWithFallback(adapter);
+        WeatherProvider provider = new CachingWeatherProviderProxy(liveOrFallback, settings.getWeatherCacheTtlMs());
+
+        NotificationChannelRegistry registry = new NotificationChannelRegistry(
+                List.of(new EmailChannel(), new SmsChannel(), new PushChannel()));
+        ChannelNotificationSender sender = new ChannelNotificationSender(registry);
+        NotificationAlertConsumer consumer = new NotificationAlertConsumer(sender);
+        InMemoryMessageBroker broker = new InMemoryMessageBroker();
+        broker.subscribe(consumer);
+
+        SubscriptionRepository repository = new SubscriptionRepository();
+        TemperatureThresholdSubject subject = new TemperatureThresholdSubject();
+        TemperatureThresholdObserver observer = new TemperatureThresholdObserver();
+        subject.attach(observer);
+
+        AlertOrchestratorFacade facade = new AlertOrchestratorFacade(
+                provider, repository, subject, broker);
+
+        Subscription boston = Subscription.builder()
+                .userId("user-42")
+                .city("Boston")
+                .latitude(42.3601)
+                .longitude(-71.0589)
+                .threshold(new Threshold(10.0, 20.0)) // narrow band so demo likely alerts
+                .channel("EMAIL")
+                .build();
+
+        Subscription seattle = Subscription.builder()
+                .userId("user-7")
+                .city("Seattle")
+                .latitude(47.6062)
+                .longitude(-122.3321)
+                .threshold(new Threshold(-5.0, 5.0))
+                .channel("SMS")
+                .build();
+
+        repository.save(boston);
+        repository.save(seattle);
+
+        System.out.println("Subscriptions:");
+        repository.findAll().forEach(s -> System.out.println("  - " + s));
+        System.out.println();
+
+        System.out.println("Checking Boston...");
+        List<WeatherAlert> bostonAlerts = facade.checkCity("Boston");
+        System.out.println("  Alerts published: " + bostonAlerts.size());
+        bostonAlerts.forEach(a -> System.out.println("  -> " + a));
+        System.out.println();
+
+        System.out.println("Checking Seattle...");
+        List<WeatherAlert> seattleAlerts = facade.checkCity("Seattle");
+        System.out.println("  Alerts published: " + seattleAlerts.size());
+        seattleAlerts.forEach(a -> System.out.println("  -> " + a));
+        System.out.println();
+
+        System.out.println("Factory Method sample:");
+        WeatherAlert sample = AlertFactory.create(AlertSeverity.CRITICAL, "DemoCity", 45.0, "user-x", "PUSH");
+        System.out.println("  " + sample);
+        broker.publish(sample);
+        System.out.println();
+
+        System.out.println("Observer crossed readings: " + observer.getCrossedReadings().size());
+        System.out.println("In-memory broker delivered: " + broker.getDelivered().size());
+        System.out.println();
+        System.out.println("=== Driver demo complete (demo-mode / in-memory broker) ===");
+    }
+
+    /**
+     * Live Open-Meteo path with try/catch fallback to sample data.
+     */
+    static WeatherProvider wrapWithFallback(OpenMeteoWeatherAdapter adapter) {
+        return (city, lat, lon) -> {
+            try {
+                WeatherSnapshot live = adapter.fetchCurrent(city, lat, lon);
+                System.out.println("[Live API] " + city + " => " + live.temperatureC() + "°C");
+                return live;
+            } catch (Exception e) {
+                System.out.println("[Fallback] Open-Meteo unavailable (" + e.getMessage()
+                        + "); using sample data for " + city);
+                double sampleTemp = "Boston".equalsIgnoreCase(city) ? 28.5 : 12.0;
+                return new WeatherSnapshot(city, lat, lon, sampleTemp, Instant.now(), "sample-fallback");
+            }
+        };
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/api/AlertController.java ==========
+
+package org.cs5800.weatheralert.api;
+
+import org.cs5800.weatheralert.api.dto.AlertCheckResponse;
+import org.cs5800.weatheralert.domain.WeatherAlert;
+import org.cs5800.weatheralert.patterns.AlertOrchestratorFacade;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/alerts")
+public class AlertController {
+
+    private final AlertOrchestratorFacade facade;
+
+    public AlertController(AlertOrchestratorFacade facade) {
+        this.facade = facade;
+    }
+
+    @PostMapping("/check/{city}")
+    public AlertCheckResponse check(@PathVariable String city) {
+        List<WeatherAlert> alerts = facade.checkCity(city);
+        return AlertCheckResponse.from(city, alerts);
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/api/HealthController.java ==========
+
+package org.cs5800.weatheralert.api;
+
+import org.cs5800.weatheralert.config.AppSettings;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Map;
+
+@RestController
+@RequestMapping("/api/health")
+public class HealthController {
+
+    private final AppSettings settings;
+
+    public HealthController(AppSettings settings) {
+        this.settings = settings;
+    }
+
+    @GetMapping
+    public Map<String, Object> health() {
+        return Map.of(
+                "status", "UP",
+                "service", "weather-alert-hub",
+                "demoMode", settings.isDemoMode(),
+                "messaging", settings.isDemoMode() ? "in-memory" : "rabbitmq"
+        );
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/api/SubscriptionController.java ==========
+
+package org.cs5800.weatheralert.api;
+
+import jakarta.validation.Valid;
+import org.cs5800.weatheralert.api.dto.SubscriptionRequest;
+import org.cs5800.weatheralert.api.dto.SubscriptionResponse;
+import org.cs5800.weatheralert.config.AppSettings;
+import org.cs5800.weatheralert.domain.Subscription;
+import org.cs5800.weatheralert.domain.SubscriptionRepository;
+import org.cs5800.weatheralert.domain.Threshold;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/subscriptions")
+public class SubscriptionController {
+
+    private final SubscriptionRepository repository;
+    private final AppSettings settings;
+
+    public SubscriptionController(SubscriptionRepository repository, AppSettings settings) {
+        this.repository = repository;
+        this.settings = settings;
+    }
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public SubscriptionResponse create(@Valid @RequestBody SubscriptionRequest request) {
+        double min = request.getMinTempC() != null
+                ? request.getMinTempC()
+                : settings.getDefaultMinTempC();
+        double max = request.getMaxTempC() != null
+                ? request.getMaxTempC()
+                : settings.getDefaultMaxTempC();
+
+        Subscription subscription = Subscription.builder()
+                .userId(request.getUserId())
+                .city(request.getCity())
+                .latitude(request.getLat())
+                .longitude(request.getLon())
+                .threshold(new Threshold(min, max))
+                .channel(request.getChannel().toUpperCase())
+                .build();
+
+        return SubscriptionResponse.from(repository.save(subscription));
+    }
+
+    @GetMapping
+    public List<SubscriptionResponse> list() {
+        return repository.findAll().stream()
+                .map(SubscriptionResponse::from)
+                .toList();
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/api/dto/AlertCheckResponse.java ==========
+
+package org.cs5800.weatheralert.api.dto;
+
+import org.cs5800.weatheralert.domain.WeatherAlert;
+
+import java.util.List;
+
+public record AlertCheckResponse(
+        String city,
+        int alertsPublished,
+        List<AlertSummary> alerts
+) {
+    public record AlertSummary(String id, String severity, String userId, String channel, String message) {
+        public static AlertSummary from(WeatherAlert a) {
+            return new AlertSummary(
+                    a.getId(),
+                    a.getSeverity().name(),
+                    a.getUserId(),
+                    a.getChannel(),
+                    a.getMessage());
+        }
+    }
+
+    public static AlertCheckResponse from(String city, List<WeatherAlert> alerts) {
+        return new AlertCheckResponse(
+                city,
+                alerts.size(),
+                alerts.stream().map(AlertSummary::from).toList());
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/api/dto/SubscriptionRequest.java ==========
+
+package org.cs5800.weatheralert.api.dto;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+
+public class SubscriptionRequest {
+
+    @NotBlank
+    private String userId;
+
+    @NotBlank
+    private String city;
+
+    @NotNull
+    private Double lat;
+
+    @NotNull
+    private Double lon;
+
+    private Double minTempC;
+    private Double maxTempC;
+
+    @NotBlank
+    private String channel;
+
+    public String getUserId() {
+        return userId;
+    }
+
+    public void setUserId(String userId) {
+        this.userId = userId;
+    }
+
+    public String getCity() {
+        return city;
+    }
+
+    public void setCity(String city) {
+        this.city = city;
+    }
+
+    public Double getLat() {
+        return lat;
+    }
+
+    public void setLat(Double lat) {
+        this.lat = lat;
+    }
+
+    public Double getLon() {
+        return lon;
+    }
+
+    public void setLon(Double lon) {
+        this.lon = lon;
+    }
+
+    public Double getMinTempC() {
+        return minTempC;
+    }
+
+    public void setMinTempC(Double minTempC) {
+        this.minTempC = minTempC;
+    }
+
+    public Double getMaxTempC() {
+        return maxTempC;
+    }
+
+    public void setMaxTempC(Double maxTempC) {
+        this.maxTempC = maxTempC;
+    }
+
+    public String getChannel() {
+        return channel;
+    }
+
+    public void setChannel(String channel) {
+        this.channel = channel;
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/api/dto/SubscriptionResponse.java ==========
+
+package org.cs5800.weatheralert.api.dto;
+
+import org.cs5800.weatheralert.domain.Subscription;
+
+public record SubscriptionResponse(
+        String id,
+        String userId,
+        String city,
+        double lat,
+        double lon,
+        double minTempC,
+        double maxTempC,
+        String channel
+) {
+    public static SubscriptionResponse from(Subscription s) {
+        return new SubscriptionResponse(
+                s.getId(),
+                s.getUserId(),
+                s.getCity(),
+                s.getLatitude(),
+                s.getLongitude(),
+                s.getThreshold().getMinTempC(),
+                s.getThreshold().getMaxTempC(),
+                s.getChannel());
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/config/AppSettings.java ==========
+
+package org.cs5800.weatheralert.config;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+/**
+ * Singleton pattern: Spring singleton bean holding default threshold settings
+ * and messaging mode flags for the Weather Alert Hub.
+ */
+@Component
+public class AppSettings {
+
+    private final boolean demoMode;
+    private final double defaultMinTempC;
+    private final double defaultMaxTempC;
+    private final long weatherCacheTtlMs;
+    private final String rabbitExchange;
+    private final String rabbitQueue;
+    private final String rabbitRoutingKey;
+
+    public AppSettings(
+            @Value("${app.demo-mode:true}") boolean demoMode,
+            @Value("${app.thresholds.default-min-temp-c:0.0}") double defaultMinTempC,
+            @Value("${app.thresholds.default-max-temp-c:35.0}") double defaultMaxTempC,
+            @Value("${app.weather.cache-ttl-ms:60000}") long weatherCacheTtlMs,
+            @Value("${app.rabbit.exchange:weather.alerts}") String rabbitExchange,
+            @Value("${app.rabbit.queue:weather.notifications}") String rabbitQueue,
+            @Value("${app.rabbit.routing-key:alert.created}") String rabbitRoutingKey) {
+        this.demoMode = demoMode;
+        this.defaultMinTempC = defaultMinTempC;
+        this.defaultMaxTempC = defaultMaxTempC;
+        this.weatherCacheTtlMs = weatherCacheTtlMs;
+        this.rabbitExchange = rabbitExchange;
+        this.rabbitQueue = rabbitQueue;
+        this.rabbitRoutingKey = rabbitRoutingKey;
+    }
+
+    public boolean isDemoMode() {
+        return demoMode;
+    }
+
+    public double getDefaultMinTempC() {
+        return defaultMinTempC;
+    }
+
+    public double getDefaultMaxTempC() {
+        return defaultMaxTempC;
+    }
+
+    public long getWeatherCacheTtlMs() {
+        return weatherCacheTtlMs;
+    }
+
+    public String getRabbitExchange() {
+        return rabbitExchange;
+    }
+
+    public String getRabbitQueue() {
+        return rabbitQueue;
+    }
+
+    public String getRabbitRoutingKey() {
+        return rabbitRoutingKey;
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/config/MessagingConfig.java ==========
+
+package org.cs5800.weatheralert.config;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.cs5800.weatheralert.messaging.AlertConsumer;
+import org.cs5800.weatheralert.messaging.AlertPublisher;
+import org.cs5800.weatheralert.messaging.InMemoryMessageBroker;
+import org.cs5800.weatheralert.messaging.NotificationAlertConsumer;
+import org.cs5800.weatheralert.messaging.RabbitAlertListener;
+import org.cs5800.weatheralert.messaging.RabbitAlertPublisher;
+import org.cs5800.weatheralert.notify.ChannelNotificationSender;
+import org.springframework.amqp.core.Binding;
+import org.springframework.amqp.core.BindingBuilder;
+import org.springframework.amqp.core.Queue;
+import org.springframework.amqp.core.TopicExchange;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration
+public class MessagingConfig {
+
+    @Bean
+    public NotificationAlertConsumer notificationAlertConsumer(ChannelNotificationSender sender) {
+        return new NotificationAlertConsumer(sender);
+    }
+
+    /**
+     * Single AlertPublisher bean for demo-mode (avoids duplicate InMemory + alias beans).
+     */
+    @Bean
+    @ConditionalOnProperty(name = "app.demo-mode", havingValue = "true", matchIfMissing = true)
+    public AlertPublisher alertPublisher(NotificationAlertConsumer consumer) {
+        InMemoryMessageBroker broker = new InMemoryMessageBroker();
+        broker.subscribe(consumer);
+        return broker;
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "app.demo-mode", havingValue = "true", matchIfMissing = true)
+    public AlertConsumer alertConsumer(NotificationAlertConsumer consumer) {
+        return consumer;
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "app.demo-mode", havingValue = "false")
+    public TopicExchange weatherAlertsExchange(AppSettings settings) {
+        return new TopicExchange(settings.getRabbitExchange(), true, false);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "app.demo-mode", havingValue = "false")
+    public Queue weatherNotificationsQueue(AppSettings settings) {
+        return new Queue(settings.getRabbitQueue(), true);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "app.demo-mode", havingValue = "false")
+    public Binding weatherAlertBinding(Queue weatherNotificationsQueue,
+                                       TopicExchange weatherAlertsExchange,
+                                       AppSettings settings) {
+        return BindingBuilder.bind(weatherNotificationsQueue)
+                .to(weatherAlertsExchange)
+                .with(settings.getRabbitRoutingKey());
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "app.demo-mode", havingValue = "false")
+    public AlertPublisher rabbitAlertPublisher(RabbitTemplate rabbitTemplate,
+                                               AppSettings settings,
+                                               ObjectMapper objectMapper) {
+        return new RabbitAlertPublisher(rabbitTemplate, settings, objectMapper);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "app.demo-mode", havingValue = "false")
+    public AlertConsumer rabbitAlertConsumer(NotificationAlertConsumer consumer) {
+        return consumer;
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "app.demo-mode", havingValue = "false")
+    public RabbitAlertListener rabbitAlertListener(AlertConsumer alertConsumer, ObjectMapper objectMapper) {
+        return new RabbitAlertListener(alertConsumer, objectMapper);
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/config/RabbitAutoConfig.java ==========
+
+package org.cs5800.weatheralert.config;
+
+import org.springframework.amqp.rabbit.annotation.EnableRabbit;
+import org.springframework.boot.autoconfigure.amqp.RabbitAutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * Enables RabbitMQ auto-configuration only when app.demo-mode=false.
+ * Demo-mode keeps RabbitAutoConfiguration excluded from the main application.
+ */
+@Configuration
+@ConditionalOnProperty(name = "app.demo-mode", havingValue = "false")
+@ImportAutoConfiguration(RabbitAutoConfiguration.class)
+@EnableRabbit
+public class RabbitAutoConfig {
+}
+
+========== src/main/java/org/cs5800/weatheralert/config/WeatherConfig.java ==========
+
+package org.cs5800.weatheralert.config;
+
+import org.cs5800.weatheralert.gateway.CachingWeatherProviderProxy;
+import org.cs5800.weatheralert.gateway.OpenMeteoWeatherAdapter;
+import org.cs5800.weatheralert.gateway.WeatherProvider;
+import org.cs5800.weatheralert.patterns.TemperatureThresholdObserver;
+import org.cs5800.weatheralert.patterns.TemperatureThresholdSubject;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
+
+@Configuration
+public class WeatherConfig {
+
+    @Bean
+    @Primary
+    public WeatherProvider cachingWeatherProvider(OpenMeteoWeatherAdapter adapter, AppSettings settings) {
+        return new CachingWeatherProviderProxy(adapter, settings.getWeatherCacheTtlMs());
+    }
+
+    @Bean
+    public Object observerWiring(TemperatureThresholdSubject subject,
+                                 TemperatureThresholdObserver observer) {
+        subject.attach(observer);
+        return new Object();
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/domain/AlertFactory.java ==========
+
+package org.cs5800.weatheralert.domain;
+
+/**
+ * Factory Method: creates WeatherAlert instances for a given severity.
+ */
+public final class AlertFactory {
+
+    private AlertFactory() {
+    }
+
+    public static WeatherAlert create(AlertSeverity severity, String city, double temperatureC,
+                                      String userId, String channel) {
+        String message = switch (severity) {
+            case CRITICAL -> "CRITICAL: Extreme temperature " + temperatureC + "°C in " + city;
+            case WARNING -> "WARNING: Temperature " + temperatureC + "°C outside safe range in " + city;
+            case INFO -> "INFO: Temperature notice " + temperatureC + "°C for " + city;
+        };
+
+        return WeatherAlert.builder()
+                .severity(severity)
+                .city(city)
+                .temperatureC(temperatureC)
+                .message(message)
+                .userId(userId)
+                .channel(channel)
+                .build();
+    }
+
+    public static WeatherAlert createForThreshold(Threshold threshold, String city, double temperatureC,
+                                                  String userId, String channel) {
+        AlertSeverity severity = threshold.severityFor(temperatureC);
+        return create(severity, city, temperatureC, userId, channel);
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/domain/AlertSeverity.java ==========
+
+package org.cs5800.weatheralert.domain;
+
+/**
+ * Severity levels for weather alerts (used by Factory Method).
+ */
+public enum AlertSeverity {
+    INFO,
+    WARNING,
+    CRITICAL
+}
+
+========== src/main/java/org/cs5800/weatheralert/domain/Subscription.java ==========
+
+package org.cs5800.weatheralert.domain;
+
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * User subscription to city weather alerts. Uses Builder pattern.
+ */
+public final class Subscription {
+
+    private final String id;
+    private final String userId;
+    private final String city;
+    private final double latitude;
+    private final double longitude;
+    private final Threshold threshold;
+    private final String channel;
+
+    private Subscription(Builder builder) {
+        this.id = builder.id;
+        this.userId = builder.userId;
+        this.city = builder.city;
+        this.latitude = builder.latitude;
+        this.longitude = builder.longitude;
+        this.threshold = builder.threshold;
+        this.channel = builder.channel;
+    }
+
+    public String getId() {
+        return id;
+    }
+
+    public String getUserId() {
+        return userId;
+    }
+
+    public String getCity() {
+        return city;
+    }
+
+    public double getLatitude() {
+        return latitude;
+    }
+
+    public double getLongitude() {
+        return longitude;
+    }
+
+    public Threshold getThreshold() {
+        return threshold;
+    }
+
+    public String getChannel() {
+        return channel;
+    }
+
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    public static final class Builder {
+        private String id = UUID.randomUUID().toString();
+        private String userId;
+        private String city;
+        private double latitude;
+        private double longitude;
+        private Threshold threshold;
+        private String channel = "EMAIL";
+
+        public Builder id(String id) {
+            this.id = id;
+            return this;
+        }
+
+        public Builder userId(String userId) {
+            this.userId = userId;
+            return this;
+        }
+
+        public Builder city(String city) {
+            this.city = city;
+            return this;
+        }
+
+        public Builder latitude(double latitude) {
+            this.latitude = latitude;
+            return this;
+        }
+
+        public Builder longitude(double longitude) {
+            this.longitude = longitude;
+            return this;
+        }
+
+        public Builder threshold(Threshold threshold) {
+            this.threshold = threshold;
+            return this;
+        }
+
+        public Builder minTempC(double minTempC) {
+            ensureThreshold().min = minTempC;
+            return this;
+        }
+
+        public Builder maxTempC(double maxTempC) {
+            ensureThreshold().max = maxTempC;
+            return this;
+        }
+
+        public Builder channel(String channel) {
+            this.channel = channel;
+            return this;
+        }
+
+        private MutableThreshold ensureThreshold() {
+            if (thresholdHolder == null) {
+                thresholdHolder = new MutableThreshold();
+            }
+            return thresholdHolder;
+        }
+
+        private MutableThreshold thresholdHolder;
+
+        public Subscription build() {
+            Objects.requireNonNull(userId, "userId is required");
+            Objects.requireNonNull(city, "city is required");
+            if (threshold == null) {
+                if (thresholdHolder == null) {
+                    throw new IllegalStateException("threshold is required");
+                }
+                threshold = new Threshold(thresholdHolder.min, thresholdHolder.max);
+            }
+            Objects.requireNonNull(channel, "channel is required");
+            return new Subscription(this);
+        }
+
+        private static final class MutableThreshold {
+            double min = 0.0;
+            double max = 35.0;
+        }
+    }
+
+    @Override
+    public String toString() {
+        return "Subscription{id='" + id + "', userId='" + userId
+                + "', city='" + city + "', channel='" + channel + "'}";
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/domain/SubscriptionRepository.java ==========
+
+package org.cs5800.weatheralert.domain;
+
+import org.springframework.stereotype.Repository;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+
+/**
+ * In-memory subscription store (no external DB required for this project).
+ */
+@Repository
+public class SubscriptionRepository {
+
+    private final ConcurrentMap<String, Subscription> byId = new ConcurrentHashMap<>();
+
+    public Subscription save(Subscription subscription) {
+        byId.put(subscription.getId(), subscription);
+        return subscription;
+    }
+
+    public List<Subscription> findAll() {
+        return new ArrayList<>(byId.values());
+    }
+
+    public List<Subscription> findByCity(String city) {
+        String needle = city.toLowerCase(Locale.ROOT);
+        return byId.values().stream()
+                .filter(s -> s.getCity().toLowerCase(Locale.ROOT).equals(needle))
+                .toList();
+    }
+
+    public Optional<Subscription> findById(String id) {
+        return Optional.ofNullable(byId.get(id));
+    }
+
+    public void clear() {
+        byId.clear();
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/domain/Threshold.java ==========
+
+package org.cs5800.weatheralert.domain;
+
+/**
+ * Temperature threshold pair for a subscription.
+ */
+public final class Threshold {
+
+    private final double minTempC;
+    private final double maxTempC;
+
+    public Threshold(double minTempC, double maxTempC) {
+        if (minTempC > maxTempC) {
+            throw new IllegalArgumentException("minTempC must be <= maxTempC");
+        }
+        this.minTempC = minTempC;
+        this.maxTempC = maxTempC;
+    }
+
+    public double getMinTempC() {
+        return minTempC;
+    }
+
+    public double getMaxTempC() {
+        return maxTempC;
+    }
+
+    public boolean isBreached(double temperatureC) {
+        return temperatureC < minTempC || temperatureC > maxTempC;
+    }
+
+    public AlertSeverity severityFor(double temperatureC) {
+        if (!isBreached(temperatureC)) {
+            return AlertSeverity.INFO;
+        }
+        double delta = Math.max(minTempC - temperatureC, temperatureC - maxTempC);
+        if (delta >= 10.0) {
+            return AlertSeverity.CRITICAL;
+        }
+        if (delta >= 3.0) {
+            return AlertSeverity.WARNING;
+        }
+        return AlertSeverity.INFO;
+    }
+
+    @Override
+    public String toString() {
+        return "Threshold{min=" + minTempC + ", max=" + maxTempC + "}";
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/domain/WeatherAlert.java ==========
+
+package org.cs5800.weatheralert.domain;
+
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import com.fasterxml.jackson.databind.annotation.JsonPOJOBuilder;
+
+import java.time.Instant;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * Domain alert produced when a threshold is breached. Uses Builder pattern.
+ */
+@JsonDeserialize(builder = WeatherAlert.Builder.class)
+public final class WeatherAlert {
+
+    private final String id;
+    private final AlertSeverity severity;
+    private final String city;
+    private final double temperatureC;
+    private final String message;
+    private final String channel;
+    private final String userId;
+    private final Instant createdAt;
+
+    private WeatherAlert(Builder builder) {
+        this.id = builder.id;
+        this.severity = builder.severity;
+        this.city = builder.city;
+        this.temperatureC = builder.temperatureC;
+        this.message = builder.message;
+        this.channel = builder.channel;
+        this.userId = builder.userId;
+        this.createdAt = builder.createdAt;
+    }
+
+    public String getId() {
+        return id;
+    }
+
+    public AlertSeverity getSeverity() {
+        return severity;
+    }
+
+    public String getCity() {
+        return city;
+    }
+
+    public double getTemperatureC() {
+        return temperatureC;
+    }
+
+    public String getMessage() {
+        return message;
+    }
+
+    public String getChannel() {
+        return channel;
+    }
+
+    public String getUserId() {
+        return userId;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    @JsonPOJOBuilder(withPrefix = "")
+    public static final class Builder {
+        private String id = UUID.randomUUID().toString();
+        private AlertSeverity severity = AlertSeverity.INFO;
+        private String city;
+        private double temperatureC;
+        private String message;
+        private String channel = "EMAIL";
+        private String userId;
+        private Instant createdAt = Instant.now();
+
+        public Builder id(String id) {
+            this.id = id;
+            return this;
+        }
+
+        public Builder severity(AlertSeverity severity) {
+            this.severity = severity;
+            return this;
+        }
+
+        public Builder city(String city) {
+            this.city = city;
+            return this;
+        }
+
+        public Builder temperatureC(double temperatureC) {
+            this.temperatureC = temperatureC;
+            return this;
+        }
+
+        public Builder message(String message) {
+            this.message = message;
+            return this;
+        }
+
+        public Builder channel(String channel) {
+            this.channel = channel;
+            return this;
+        }
+
+        public Builder userId(String userId) {
+            this.userId = userId;
+            return this;
+        }
+
+        public Builder createdAt(Instant createdAt) {
+            this.createdAt = createdAt;
+            return this;
+        }
+
+        public WeatherAlert build() {
+            Objects.requireNonNull(city, "city is required");
+            Objects.requireNonNull(severity, "severity is required");
+            Objects.requireNonNull(message, "message is required");
+            return new WeatherAlert(this);
+        }
+    }
+
+    @Override
+    public String toString() {
+        return "WeatherAlert{id='" + id + "', severity=" + severity
+                + ", city='" + city + "', temperatureC=" + temperatureC
+                + ", channel='" + channel + "', userId='" + userId + "'}";
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/gateway/CachingWeatherProviderProxy.java ==========
+
+package org.cs5800.weatheralert.gateway;
+
+import java.time.Instant;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Proxy pattern: caches WeatherProvider responses for a configurable TTL.
+ */
+public class CachingWeatherProviderProxy implements WeatherProvider {
+
+    private final WeatherProvider delegate;
+    private final long ttlMillis;
+    private final Map<String, CacheEntry> cache = new ConcurrentHashMap<>();
+
+    public CachingWeatherProviderProxy(WeatherProvider delegate, long ttlMillis) {
+        this.delegate = delegate;
+        this.ttlMillis = ttlMillis;
+    }
+
+    @Override
+    public WeatherSnapshot fetchCurrent(String city, double latitude, double longitude) {
+        String key = cacheKey(city, latitude, longitude);
+        CacheEntry entry = cache.get(key);
+        Instant now = Instant.now();
+        if (entry != null && now.toEpochMilli() - entry.storedAt.toEpochMilli() < ttlMillis) {
+            return entry.snapshot;
+        }
+        WeatherSnapshot snapshot = delegate.fetchCurrent(city, latitude, longitude);
+        cache.put(key, new CacheEntry(snapshot, now));
+        return snapshot;
+    }
+
+    public void clearCache() {
+        cache.clear();
+    }
+
+    public int cacheSize() {
+        return cache.size();
+    }
+
+    private static String cacheKey(String city, double lat, double lon) {
+        return city.toLowerCase() + "|" + lat + "|" + lon;
+    }
+
+    private record CacheEntry(WeatherSnapshot snapshot, Instant storedAt) {
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/gateway/OpenMeteoWeatherAdapter.java ==========
+
+package org.cs5800.weatheralert.gateway;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.Instant;
+
+/**
+ * Adapter pattern: adapts the Open-Meteo HTTP JSON API to WeatherProvider.
+ */
+@Component
+public class OpenMeteoWeatherAdapter implements WeatherProvider {
+
+    private final HttpClient httpClient;
+    private final ObjectMapper objectMapper;
+    private final String baseUrl;
+
+    public OpenMeteoWeatherAdapter(
+            ObjectMapper objectMapper,
+            @Value("${app.weather.open-meteo-base-url}") String baseUrl) {
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(5))
+                .build();
+        this.objectMapper = objectMapper;
+        this.baseUrl = baseUrl;
+    }
+
+    /** Package-visible for tests that inject a custom client. */
+    OpenMeteoWeatherAdapter(HttpClient httpClient, ObjectMapper objectMapper, String baseUrl) {
+        this.httpClient = httpClient;
+        this.objectMapper = objectMapper;
+        this.baseUrl = baseUrl;
+    }
+
+    @Override
+    public WeatherSnapshot fetchCurrent(String city, double latitude, double longitude) {
+        String url = baseUrl
+                + "?latitude=" + latitude
+                + "&longitude=" + longitude
+                + "&current=temperature_2m";
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(10))
+                    .GET()
+                    .build();
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) {
+                throw new IllegalStateException("Open-Meteo HTTP " + response.statusCode());
+            }
+            return parseResponse(city, latitude, longitude, response.body());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Open-Meteo request interrupted", e);
+        } catch (IllegalStateException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to fetch weather from Open-Meteo: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Parses Open-Meteo JSON. Exposed for AdapterParsingTest without network.
+     */
+    public WeatherSnapshot parseResponse(String city, double latitude, double longitude, String json) {
+        try {
+            JsonNode root = objectMapper.readTree(json);
+            JsonNode current = root.path("current");
+            if (current.isMissingNode()) {
+                throw new IllegalArgumentException("Missing 'current' node in Open-Meteo response");
+            }
+            double temp = current.path("temperature_2m").asDouble();
+            String time = current.path("time").asText(null);
+            Instant observedAt = time != null ? normalizeOpenMeteoTime(time) : Instant.now();
+            return new WeatherSnapshot(city, latitude, longitude, temp, observedAt, "open-meteo");
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Unable to parse Open-Meteo JSON: " + e.getMessage(), e);
+        }
+    }
+
+    static Instant normalizeOpenMeteoTime(String time) {
+        // Open-Meteo returns e.g. "2024-06-01T12:00" without zone — treat as UTC.
+        if (time.endsWith("Z")) {
+            return Instant.parse(time);
+        }
+        if (time.length() == 16) {
+            return Instant.parse(time + ":00Z");
+        }
+        return Instant.parse(time + "Z");
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/gateway/WeatherProvider.java ==========
+
+package org.cs5800.weatheralert.gateway;
+
+/**
+ * Port for weather data sources. Open-Meteo is adapted to this interface.
+ */
+public interface WeatherProvider {
+
+    WeatherSnapshot fetchCurrent(String city, double latitude, double longitude);
+}
+
+========== src/main/java/org/cs5800/weatheralert/gateway/WeatherSnapshot.java ==========
+
+package org.cs5800.weatheralert.gateway;
+
+import java.time.Instant;
+
+/**
+ * Normalized weather reading from any WeatherProvider.
+ */
+public record WeatherSnapshot(
+        String city,
+        double latitude,
+        double longitude,
+        double temperatureC,
+        Instant observedAt,
+        String source
+) {
+}
+
+========== src/main/java/org/cs5800/weatheralert/messaging/AlertConsumer.java ==========
+
+package org.cs5800.weatheralert.messaging;
+
+import org.cs5800.weatheralert.domain.WeatherAlert;
+
+/**
+ * Consumes weather alerts from a message broker.
+ */
+public interface AlertConsumer {
+
+    void onAlert(WeatherAlert alert);
+
+    /** Starts listening when applicable (no-op for in-memory sync delivery). */
+    default void start() {
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/messaging/AlertPublisher.java ==========
+
+package org.cs5800.weatheralert.messaging;
+
+import org.cs5800.weatheralert.domain.WeatherAlert;
+
+/**
+ * Publishes weather alerts to a message broker (RabbitMQ or in-memory).
+ */
+public interface AlertPublisher {
+
+    void publish(WeatherAlert alert);
+}
+
+========== src/main/java/org/cs5800/weatheralert/messaging/InMemoryMessageBroker.java ==========
+
+package org.cs5800.weatheralert.messaging;
+
+import org.cs5800.weatheralert.domain.WeatherAlert;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * Demo-mode broker: implements AlertPublisher without requiring RabbitMQ.
+ * Subscribed AlertConsumers (e.g. NotificationAlertConsumer) receive alerts synchronously.
+ */
+public class InMemoryMessageBroker implements AlertPublisher {
+
+    private static final Logger log = LoggerFactory.getLogger(InMemoryMessageBroker.class);
+
+    private final List<WeatherAlert> delivered = new CopyOnWriteArrayList<>();
+    private final List<AlertConsumer> subscribers = new CopyOnWriteArrayList<>();
+
+    public void subscribe(AlertConsumer consumer) {
+        subscribers.add(consumer);
+    }
+
+    @Override
+    public void publish(WeatherAlert alert) {
+        log.info("[InMemoryBroker] publishing alert id={} city={} severity={}",
+                alert.getId(), alert.getCity(), alert.getSeverity());
+        delivered.add(alert);
+        for (AlertConsumer subscriber : subscribers) {
+            subscriber.onAlert(alert);
+        }
+    }
+
+    public List<WeatherAlert> getDelivered() {
+        return new ArrayList<>(delivered);
+    }
+
+    public void clear() {
+        delivered.clear();
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/messaging/NotificationAlertConsumer.java ==========
+
+package org.cs5800.weatheralert.messaging;
+
+import org.cs5800.weatheralert.domain.WeatherAlert;
+import org.cs5800.weatheralert.notify.ChannelNotificationSender;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Consumer that delivers alerts via the Strategy + Template Method notification stack.
+ */
+public class NotificationAlertConsumer implements AlertConsumer {
+
+    private static final Logger log = LoggerFactory.getLogger(NotificationAlertConsumer.class);
+
+    private final ChannelNotificationSender sender;
+
+    public NotificationAlertConsumer(ChannelNotificationSender sender) {
+        this.sender = sender;
+    }
+
+    @Override
+    public void onAlert(WeatherAlert alert) {
+        log.info("[Consumer] received alert id={} channel={}", alert.getId(), alert.getChannel());
+        sender.deliver(alert);
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/messaging/RabbitAlertListener.java ==========
+
+package org.cs5800.weatheralert.messaging;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.cs5800.weatheralert.domain.WeatherAlert;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.amqp.rabbit.annotation.RabbitListener;
+
+/**
+ * Spring AMQP listener that bridges RabbitMQ messages to AlertConsumer.
+ * Only active when app.demo-mode=false (see MessagingConfig).
+ */
+public class RabbitAlertListener {
+
+    private static final Logger log = LoggerFactory.getLogger(RabbitAlertListener.class);
+
+    private final AlertConsumer alertConsumer;
+    private final ObjectMapper objectMapper;
+
+    public RabbitAlertListener(AlertConsumer alertConsumer, ObjectMapper objectMapper) {
+        this.alertConsumer = alertConsumer;
+        this.objectMapper = objectMapper;
+    }
+
+    @RabbitListener(queues = "${app.rabbit.queue:weather.notifications}")
+    public void handleMessage(String json) {
+        try {
+            WeatherAlert alert = objectMapper.readValue(json, WeatherAlert.class);
+            log.info("[RabbitMQ] consumed alert id={}", alert.getId());
+            alertConsumer.onAlert(alert);
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to consume RabbitMQ alert", e);
+        }
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/messaging/RabbitAlertPublisher.java ==========
+
+package org.cs5800.weatheralert.messaging;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.cs5800.weatheralert.config.AppSettings;
+import org.cs5800.weatheralert.domain.WeatherAlert;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+
+/**
+ * RabbitMQ publisher for weather alerts (used when app.demo-mode=false).
+ */
+public class RabbitAlertPublisher implements AlertPublisher {
+
+    private static final Logger log = LoggerFactory.getLogger(RabbitAlertPublisher.class);
+
+    private final RabbitTemplate rabbitTemplate;
+    private final AppSettings settings;
+    private final ObjectMapper objectMapper;
+
+    public RabbitAlertPublisher(RabbitTemplate rabbitTemplate, AppSettings settings, ObjectMapper objectMapper) {
+        this.rabbitTemplate = rabbitTemplate;
+        this.settings = settings;
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    public void publish(WeatherAlert alert) {
+        try {
+            String json = objectMapper.writeValueAsString(alert);
+            rabbitTemplate.convertAndSend(
+                    settings.getRabbitExchange(),
+                    settings.getRabbitRoutingKey(),
+                    json);
+            log.info("[RabbitMQ] published alert id={} to exchange={}",
+                    alert.getId(), settings.getRabbitExchange());
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to publish alert to RabbitMQ", e);
+        }
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/notify/AbstractNotificationSender.java ==========
+
+package org.cs5800.weatheralert.notify;
+
+import org.cs5800.weatheralert.domain.WeatherAlert;
+
+/**
+ * Template Method: fixed pipeline validate → format → send.
+ */
+public abstract class AbstractNotificationSender {
+
+    public final void deliver(WeatherAlert alert) {
+        validate(alert);
+        String formatted = format(alert);
+        send(alert, formatted);
+    }
+
+    protected void validate(WeatherAlert alert) {
+        if (alert == null) {
+            throw new IllegalArgumentException("alert must not be null");
+        }
+        if (alert.getMessage() == null || alert.getMessage().isBlank()) {
+            throw new IllegalArgumentException("alert message is required");
+        }
+        if (alert.getChannel() == null || alert.getChannel().isBlank()) {
+            throw new IllegalArgumentException("alert channel is required");
+        }
+    }
+
+    protected abstract String format(WeatherAlert alert);
+
+    protected abstract void send(WeatherAlert alert, String formattedMessage);
+}
+
+========== src/main/java/org/cs5800/weatheralert/notify/ChannelNotificationSender.java ==========
+
+package org.cs5800.weatheralert.notify;
+
+import org.cs5800.weatheralert.domain.WeatherAlert;
+import org.springframework.stereotype.Component;
+
+/**
+ * Concrete Template Method sender that delegates to a Strategy channel.
+ */
+@Component
+public class ChannelNotificationSender extends AbstractNotificationSender {
+
+    private final NotificationChannelRegistry registry;
+
+    public ChannelNotificationSender(NotificationChannelRegistry registry) {
+        this.registry = registry;
+    }
+
+    @Override
+    protected String format(WeatherAlert alert) {
+        return "[" + alert.getSeverity() + "] " + alert.getCity()
+                + " @ " + alert.getTemperatureC() + "°C — " + alert.getMessage();
+    }
+
+    @Override
+    protected void send(WeatherAlert alert, String formattedMessage) {
+        NotificationChannel channel = registry.resolve(alert.getChannel());
+        channel.send(alert, formattedMessage);
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/notify/EmailChannel.java ==========
+
+package org.cs5800.weatheralert.notify;
+
+import org.cs5800.weatheralert.domain.WeatherAlert;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+/**
+ * Strategy: console-logged email delivery.
+ */
+@Component
+public class EmailChannel implements NotificationChannel {
+
+    private static final Logger log = LoggerFactory.getLogger(EmailChannel.class);
+
+    @Override
+    public String name() {
+        return "EMAIL";
+    }
+
+    @Override
+    public void send(WeatherAlert alert, String formattedMessage) {
+        log.info("[EMAIL] to user={} | {}", alert.getUserId(), formattedMessage);
+        System.out.println("[EMAIL] to user=" + alert.getUserId() + " | " + formattedMessage);
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/notify/NotificationChannel.java ==========
+
+package org.cs5800.weatheralert.notify;
+
+import org.cs5800.weatheralert.domain.WeatherAlert;
+
+/**
+ * Strategy pattern: different delivery channels for alerts.
+ */
+public interface NotificationChannel {
+
+    String name();
+
+    void send(WeatherAlert alert, String formattedMessage);
+}
+
+========== src/main/java/org/cs5800/weatheralert/notify/NotificationChannelRegistry.java ==========
+
+package org.cs5800.weatheralert.notify;
+
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * Resolves Strategy implementations by channel name.
+ */
+@Component
+public class NotificationChannelRegistry {
+
+    private final Map<String, NotificationChannel> channels;
+
+    public NotificationChannelRegistry(List<NotificationChannel> channelList) {
+        this.channels = channelList.stream()
+                .collect(Collectors.toMap(
+                        c -> c.name().toUpperCase(Locale.ROOT),
+                        Function.identity()));
+    }
+
+    public NotificationChannel resolve(String channelName) {
+        if (channelName == null) {
+            throw new IllegalArgumentException("channel is required");
+        }
+        NotificationChannel channel = channels.get(channelName.toUpperCase(Locale.ROOT));
+        if (channel == null) {
+            throw new IllegalArgumentException("Unknown channel: " + channelName
+                    + " (supported: " + channels.keySet() + ")");
+        }
+        return channel;
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/notify/PushChannel.java ==========
+
+package org.cs5800.weatheralert.notify;
+
+import org.cs5800.weatheralert.domain.WeatherAlert;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+/**
+ * Strategy: console-logged push delivery.
+ */
+@Component
+public class PushChannel implements NotificationChannel {
+
+    private static final Logger log = LoggerFactory.getLogger(PushChannel.class);
+
+    @Override
+    public String name() {
+        return "PUSH";
+    }
+
+    @Override
+    public void send(WeatherAlert alert, String formattedMessage) {
+        log.info("[PUSH] to user={} | {}", alert.getUserId(), formattedMessage);
+        System.out.println("[PUSH] to user=" + alert.getUserId() + " | " + formattedMessage);
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/notify/SmsChannel.java ==========
+
+package org.cs5800.weatheralert.notify;
+
+import org.cs5800.weatheralert.domain.WeatherAlert;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+/**
+ * Strategy: console-logged SMS delivery.
+ */
+@Component
+public class SmsChannel implements NotificationChannel {
+
+    private static final Logger log = LoggerFactory.getLogger(SmsChannel.class);
+
+    @Override
+    public String name() {
+        return "SMS";
+    }
+
+    @Override
+    public void send(WeatherAlert alert, String formattedMessage) {
+        log.info("[SMS] to user={} | {}", alert.getUserId(), formattedMessage);
+        System.out.println("[SMS] to user=" + alert.getUserId() + " | " + formattedMessage);
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/patterns/AlertOrchestratorFacade.java ==========
+
+package org.cs5800.weatheralert.patterns;
+
+import org.cs5800.weatheralert.domain.AlertFactory;
+import org.cs5800.weatheralert.domain.Subscription;
+import org.cs5800.weatheralert.domain.SubscriptionRepository;
+import org.cs5800.weatheralert.domain.WeatherAlert;
+import org.cs5800.weatheralert.gateway.WeatherProvider;
+import org.cs5800.weatheralert.gateway.WeatherSnapshot;
+import org.cs5800.weatheralert.messaging.AlertPublisher;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Facade pattern: coordinates fetch → evaluate (Observer) → create alert → publish.
+ */
+@Service
+public class AlertOrchestratorFacade {
+
+    private static final Logger log = LoggerFactory.getLogger(AlertOrchestratorFacade.class);
+
+    private final WeatherProvider weatherProvider;
+    private final SubscriptionRepository subscriptionRepository;
+    private final TemperatureThresholdSubject thresholdSubject;
+    private final AlertPublisher alertPublisher;
+
+    public AlertOrchestratorFacade(
+            @Qualifier("cachingWeatherProvider") WeatherProvider weatherProvider,
+            SubscriptionRepository subscriptionRepository,
+            TemperatureThresholdSubject thresholdSubject,
+            AlertPublisher alertPublisher) {
+        this.weatherProvider = weatherProvider;
+        this.subscriptionRepository = subscriptionRepository;
+        this.thresholdSubject = thresholdSubject;
+        this.alertPublisher = alertPublisher;
+    }
+
+    /**
+     * Checks weather for a city against all subscriptions; publishes alerts when needed.
+     */
+    public List<WeatherAlert> checkCity(String city) {
+        List<Subscription> subscriptions = subscriptionRepository.findByCity(city);
+        if (subscriptions.isEmpty()) {
+            log.info("No subscriptions for city={}", city);
+            return List.of();
+        }
+
+        Subscription first = subscriptions.getFirst();
+        WeatherSnapshot snapshot = weatherProvider.fetchCurrent(
+                city, first.getLatitude(), first.getLongitude());
+        log.info("Fetched weather for city={} temp={}°C source={}",
+                city, snapshot.temperatureC(), snapshot.source());
+
+        List<WeatherAlert> published = new ArrayList<>();
+        for (Subscription sub : subscriptions) {
+            boolean crossed = thresholdSubject.evaluateAndNotify(
+                    city, snapshot.temperatureC(), sub.getThreshold());
+            if (crossed) {
+                WeatherAlert alert = AlertFactory.createForThreshold(
+                        sub.getThreshold(),
+                        city,
+                        snapshot.temperatureC(),
+                        sub.getUserId(),
+                        sub.getChannel());
+                alertPublisher.publish(alert);
+                published.add(alert);
+            }
+        }
+        return published;
+    }
+
+    /**
+     * Driver/demo helper: check using an explicit subscription (may also persist it).
+     */
+    public List<WeatherAlert> checkSubscription(Subscription subscription) {
+        subscriptionRepository.save(subscription);
+        return checkCity(subscription.getCity());
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/patterns/TemperatureObserver.java ==========
+
+package org.cs5800.weatheralert.patterns;
+
+/**
+ * Observer pattern: listeners notified when temperature thresholds are evaluated.
+ */
+public interface TemperatureObserver {
+
+    void onTemperatureEvaluated(TemperatureReading reading, boolean thresholdCrossed);
+}
+
+========== src/main/java/org/cs5800/weatheralert/patterns/TemperatureReading.java ==========
+
+package org.cs5800.weatheralert.patterns;
+
+/**
+ * Event payload for Observer notifications.
+ */
+public record TemperatureReading(String city, double temperatureC) {
+}
+
+========== src/main/java/org/cs5800/weatheralert/patterns/TemperatureThresholdObserver.java ==========
+
+package org.cs5800.weatheralert.patterns;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * Concrete Observer: records threshold-cross events (and logs them).
+ */
+@Component
+public class TemperatureThresholdObserver implements TemperatureObserver {
+
+    private static final Logger log = LoggerFactory.getLogger(TemperatureThresholdObserver.class);
+
+    private final List<TemperatureReading> crossedReadings = new CopyOnWriteArrayList<>();
+
+    @Override
+    public void onTemperatureEvaluated(TemperatureReading reading, boolean thresholdCrossed) {
+        if (thresholdCrossed) {
+            log.info("[Observer] threshold crossed for city={} temp={}°C",
+                    reading.city(), reading.temperatureC());
+            crossedReadings.add(reading);
+        }
+    }
+
+    public List<TemperatureReading> getCrossedReadings() {
+        return new ArrayList<>(crossedReadings);
+    }
+
+    public void clear() {
+        crossedReadings.clear();
+    }
+}
+
+========== src/main/java/org/cs5800/weatheralert/patterns/TemperatureThresholdSubject.java ==========
+
+package org.cs5800.weatheralert.patterns;
+
+import org.cs5800.weatheralert.domain.Threshold;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * Subject that notifies TemperatureObservers when a threshold is crossed.
+ */
+@Component
+public class TemperatureThresholdSubject {
+
+    private final List<TemperatureObserver> observers = new CopyOnWriteArrayList<>();
+
+    public void attach(TemperatureObserver observer) {
+        observers.add(observer);
+    }
+
+    public void detach(TemperatureObserver observer) {
+        observers.remove(observer);
+    }
+
+    public boolean evaluateAndNotify(String city, double temperatureC, Threshold threshold) {
+        boolean crossed = threshold.isBreached(temperatureC);
+        TemperatureReading reading = new TemperatureReading(city, temperatureC);
+        for (TemperatureObserver observer : observers) {
+            observer.onTemperatureEvaluated(reading, crossed);
+        }
+        return crossed;
+    }
+
+    public List<TemperatureObserver> getObservers() {
+        return new ArrayList<>(observers);
+    }
+}
+
+===== resources =====
+
+server:
+  port: 8081
+
+spring:
+  application:
+    name: weather-alert-hub
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: guest
+    password: guest
+
+app:
+  # When true (default), use InMemoryMessageBroker so tests run without RabbitMQ/Docker.
+  # Set to false to publish/consume via real RabbitMQ (docker compose up -d).
+  demo-mode: true
+  rabbit:
+    exchange: weather.alerts
+    queue: weather.notifications
+    routing-key: alert.created
+  weather:
+    cache-ttl-ms: 60000
+    open-meteo-base-url: https://api.open-meteo.com/v1/forecast
+  thresholds:
+    default-min-temp-c: 0.0
+    default-max-temp-c: 35.0
+
+logging:
+  level:
+    org.cs5800.weatheralert: INFO

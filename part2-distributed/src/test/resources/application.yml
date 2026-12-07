@@ -1,0 +1,16 @@
+app:
+  demo-mode: true
+  weather:
+    cache-ttl-ms: 60000
+    open-meteo-base-url: https://api.open-meteo.com/v1/forecast
+  thresholds:
+    default-min-temp-c: 0.0
+    default-max-temp-c: 35.0
+  rabbit:
+    exchange: weather.alerts
+    queue: weather.notifications
+    routing-key: alert.created
+
+spring:
+  main:
+    banner-mode: "off"

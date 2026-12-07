@@ -1,0 +1,39 @@
+=== Weather Alert Notification Hub — Driver Demo ===
+
+Subscriptions:
+  - Subscription{id='756d8719-6f0f-436c-9564-8cd8399f3407', userId='user-7', city='Seattle', channel='SMS'}
+  - Subscription{id='fa870ca6-0271-4eba-a9a7-dc8fbf9d41d2', userId='user-42', city='Boston', channel='EMAIL'}
+
+Checking Boston...
+[Live API] Boston => 7.7°C
+23:51:27.437 [org.cs5800.weatheralert.WeatherAlertDriver.main()] INFO org.cs5800.weatheralert.patterns.AlertOrchestratorFacade -- Fetched weather for city=Boston temp=7.7°C source=open-meteo
+23:51:27.438 [org.cs5800.weatheralert.WeatherAlertDriver.main()] INFO org.cs5800.weatheralert.patterns.TemperatureThresholdObserver -- [Observer] threshold crossed for city=Boston temp=7.7°C
+23:51:27.438 [org.cs5800.weatheralert.WeatherAlertDriver.main()] INFO org.cs5800.weatheralert.messaging.InMemoryMessageBroker -- [InMemoryBroker] publishing alert id=b5ce6b28-bee5-4618-b5d4-e15d166508f8 city=Boston severity=INFO
+23:51:27.439 [org.cs5800.weatheralert.WeatherAlertDriver.main()] INFO org.cs5800.weatheralert.messaging.NotificationAlertConsumer -- [Consumer] received alert id=b5ce6b28-bee5-4618-b5d4-e15d166508f8 channel=EMAIL
+23:51:27.439 [org.cs5800.weatheralert.WeatherAlertDriver.main()] INFO org.cs5800.weatheralert.notify.EmailChannel -- [EMAIL] to user=user-42 | [INFO] Boston @ 7.7°C — INFO: Temperature notice 7.7°C for Boston
+[EMAIL] to user=user-42 | [INFO] Boston @ 7.7°C — INFO: Temperature notice 7.7°C for Boston
+  Alerts published: 1
+  -> WeatherAlert{id='b5ce6b28-bee5-4618-b5d4-e15d166508f8', severity=INFO, city='Boston', temperatureC=7.7, channel='EMAIL', userId='user-42'}
+
+Checking Seattle...
+[Live API] Seattle => 5.2°C
+23:51:27.484 [org.cs5800.weatheralert.WeatherAlertDriver.main()] INFO org.cs5800.weatheralert.patterns.AlertOrchestratorFacade -- Fetched weather for city=Seattle temp=5.2°C source=open-meteo
+23:51:27.484 [org.cs5800.weatheralert.WeatherAlertDriver.main()] INFO org.cs5800.weatheralert.patterns.TemperatureThresholdObserver -- [Observer] threshold crossed for city=Seattle temp=5.2°C
+23:51:27.484 [org.cs5800.weatheralert.WeatherAlertDriver.main()] INFO org.cs5800.weatheralert.messaging.InMemoryMessageBroker -- [InMemoryBroker] publishing alert id=c19e8f59-1b10-4015-98bf-b0b4c4c74690 city=Seattle severity=INFO
+23:51:27.484 [org.cs5800.weatheralert.WeatherAlertDriver.main()] INFO org.cs5800.weatheralert.messaging.NotificationAlertConsumer -- [Consumer] received alert id=c19e8f59-1b10-4015-98bf-b0b4c4c74690 channel=SMS
+23:51:27.484 [org.cs5800.weatheralert.WeatherAlertDriver.main()] INFO org.cs5800.weatheralert.notify.SmsChannel -- [SMS] to user=user-7 | [INFO] Seattle @ 5.2°C — INFO: Temperature notice 5.2°C for Seattle
+[SMS] to user=user-7 | [INFO] Seattle @ 5.2°C — INFO: Temperature notice 5.2°C for Seattle
+  Alerts published: 1
+  -> WeatherAlert{id='c19e8f59-1b10-4015-98bf-b0b4c4c74690', severity=INFO, city='Seattle', temperatureC=5.2, channel='SMS', userId='user-7'}
+
+Factory Method sample:
+  WeatherAlert{id='434b6720-833d-4731-ac8e-4257a464b4cb', severity=CRITICAL, city='DemoCity', temperatureC=45.0, channel='PUSH', userId='user-x'}
+23:51:27.484 [org.cs5800.weatheralert.WeatherAlertDriver.main()] INFO org.cs5800.weatheralert.messaging.InMemoryMessageBroker -- [InMemoryBroker] publishing alert id=434b6720-833d-4731-ac8e-4257a464b4cb city=DemoCity severity=CRITICAL
+23:51:27.484 [org.cs5800.weatheralert.WeatherAlertDriver.main()] INFO org.cs5800.weatheralert.messaging.NotificationAlertConsumer -- [Consumer] received alert id=434b6720-833d-4731-ac8e-4257a464b4cb channel=PUSH
+23:51:27.484 [org.cs5800.weatheralert.WeatherAlertDriver.main()] INFO org.cs5800.weatheralert.notify.PushChannel -- [PUSH] to user=user-x | [CRITICAL] DemoCity @ 45.0°C — CRITICAL: Extreme temperature 45.0°C in DemoCity
+[PUSH] to user=user-x | [CRITICAL] DemoCity @ 45.0°C — CRITICAL: Extreme temperature 45.0°C in DemoCity
+
+Observer crossed readings: 2
+In-memory broker delivered: 3
+
+=== Driver demo complete (demo-mode / in-memory broker) ===

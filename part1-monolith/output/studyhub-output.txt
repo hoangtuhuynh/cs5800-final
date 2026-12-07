@@ -1,0 +1,73 @@
+=== Campus Study Room Booking Hub (MONOLITH) ===
+[Facade] Ready — StudyHubConfig{campus='CS5800 University', currency=USD, baseHourlyRate=10.0}
+
+=== Register Rooms (Factory Method) ===
+[Facade] Registered QUIET room 'Silent Stack' [Q1] cap=1 available=true
+[Facade] Registered GROUP room 'Collab Pod' [G1] cap=8 available=true
+[Facade] Registered MULTIMEDIA room 'Media Lab' [M1] cap=6 available=true
+
+=== Book with Decorators + Student Pricing ===
+[Facade] Service: Basic booking for Collab Pod + Projector + Whiteboard (addon $7.00)
+[Command] Execute: BookRoom user=stu-alice room=G1
+[Pricing] Using StudentPricing (15% off)
+[State] Idle -> Pending
+[Notifier/EMAIL] event=BOOKED room=G1 :: Booking b0b4a5ab for stu-alice price=27.20
+[Book] Created Booking{b0b4a5ab user=stu-alice room=G1 state=Pending price=27.20 svc='Basic booking for Collab Pod + Projector + Whiteboard'}
+[State] Pending -> Confirmed
+Booked: Booking{b0b4a5ab user=stu-alice room=G1 state=Confirmed price=27.20 svc='Basic booking for Collab Pod + Projector + Whiteboard'}
+
+=== Lifecycle: check-in -> complete ===
+[State] Confirmed -> CheckedIn
+[State] CheckedIn -> Completed
+[Notifier/EMAIL] event=ROOM_FREED room=G1 :: Booking b0b4a5ab completed
+Final state: Booking{b0b4a5ab user=stu-alice room=G1 state=Completed price=27.20 svc='Basic booking for Collab Pod + Projector + Whiteboard'}
+
+=== Faculty booking + Peak pricing demo ===
+[Facade] Service: Basic booking for Media Lab + Projector + Catering (addon $20.00)
+[Command] Execute: BookRoom user=fac-bob room=M1
+[Pricing] Using FacultyPricing (30% off)
+[State] Idle -> Pending
+[Notifier/EMAIL] event=BOOKED room=M1 :: Booking 003bb7ca for fac-bob price=35.00
+[Book] Created Booking{003bb7ca user=fac-bob room=M1 state=Pending price=35.00 svc='Basic booking for Media Lab + Projector + Catering'}
+[State] Pending -> Confirmed
+Faculty booked: Booking{003bb7ca user=fac-bob room=M1 state=Confirmed price=35.00 svc='Basic booking for Media Lab + Projector + Catering'}
+[Facade] Service: Basic booking for Silent Stack (addon $0.00)
+[Command] Execute: BookRoom user=stu-cara room=Q1
+[Pricing] Using PeakHourPricing (1.4x in peak windows)
+[State] Idle -> Pending
+[Notifier/EMAIL] event=BOOKED room=Q1 :: Booking c33732e3 for stu-cara price=14.00
+[Book] Created Booking{c33732e3 user=stu-cara room=Q1 state=Pending price=14.00 svc='Basic booking for Silent Stack'}
+[State] Pending -> Confirmed
+Peak booked: Booking{c33732e3 user=stu-cara room=Q1 state=Confirmed price=14.00 svc='Basic booking for Silent Stack'}
+
+=== Waitlist: user waits for G1, then cancel frees it ===
+[Waitlist] stu-dana joined waitlist for room G1
+[Facade] Service: Basic booking for Collab Pod + Whiteboard (addon $2.00)
+[Command] Execute: BookRoom user=stu-eve room=G1
+[Pricing] Using StudentPricing (15% off)
+[State] Idle -> Pending
+[Notifier/EMAIL] event=BOOKED room=G1 :: Booking 1363623d for stu-eve price=22.95
+[Book] Created Booking{1363623d user=stu-eve room=G1 state=Pending price=22.95 svc='Basic booking for Collab Pod + Whiteboard'}
+[State] Pending -> Confirmed
+Holding G1: Booking{1363623d user=stu-eve room=G1 state=Confirmed price=22.95 svc='Basic booking for Collab Pod + Whiteboard'}
+[Command] Execute: CancelBooking id=1363623d
+[State] Confirmed -> Cancelled
+[Waitlist] Notify stu-dana: room G1 is now available (Cancelled booking 1363623d (was Confirmed))
+[Notifier/EMAIL] event=ROOM_FREED room=G1 :: Cancelled booking 1363623d (was Confirmed)
+[Cancel] Cancelled 1363623d
+Waitlist notifications: [Notify stu-dana: room G1 is now available (Cancelled booking 1363623d (was Confirmed))]
+
+=== Undo last cancel (Command) ===
+[Command] Undo: CancelBooking id=1363623d
+[Notifier/EMAIL] event=BOOKED room=G1 :: Undo cancel — booking 1363623d restored to Confirmed
+[Cancel] Undo restore 1363623d -> Confirmed
+After undo, booking 1363623d state=Confirmed
+Room G1 available=false
+
+=== List all bookings ===
+  Booking{b0b4a5ab user=stu-alice room=G1 state=Completed price=27.20 svc='Basic booking for Collab Pod + Projector + Whiteboard'}
+  Booking{003bb7ca user=fac-bob room=M1 state=Confirmed price=35.00 svc='Basic booking for Media Lab + Projector + Catering'}
+  Booking{c33732e3 user=stu-cara room=Q1 state=Confirmed price=14.00 svc='Basic booking for Silent Stack'}
+  Booking{1363623d user=stu-eve room=G1 state=Confirmed price=22.95 svc='Basic booking for Collab Pod + Whiteboard'}
+
+=== Demo complete ===

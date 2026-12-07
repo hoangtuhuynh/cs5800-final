@@ -1,0 +1,75 @@
+[INFO] Scanning for projects...
+[INFO] 
+[INFO] --------------------< org.cs5800:part2-distributed >--------------------
+[INFO] Building part2-distributed 1.0.0
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ part2-distributed ---
+[INFO] Copying 1 resource from src/main/resources to target/classes
+[INFO] Copying 0 resource from src/main/resources to target/classes
+[INFO] 
+[INFO] --- compiler:3.13.0:compile (default-compile) @ part2-distributed ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ part2-distributed ---
+[INFO] Copying 1 resource from src/test/resources to target/test-classes
+[INFO] 
+[INFO] --- compiler:3.13.0:testCompile (default-testCompile) @ part2-distributed ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.2.5:test (default-test) @ part2-distributed ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running org.cs5800.weatheralert.notify.StrategyChannelTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.031 s -- in org.cs5800.weatheralert.notify.StrategyChannelTest
+[INFO] Running org.cs5800.weatheralert.patterns.FacadeTest
+23:52:39.919 [main] INFO org.cs5800.weatheralert.patterns.AlertOrchestratorFacade -- Fetched weather for city=Phoenix temp=40.0°C source=mock
+23:52:39.921 [main] INFO org.cs5800.weatheralert.patterns.TemperatureThresholdObserver -- [Observer] threshold crossed for city=Phoenix temp=40.0°C
+23:52:39.922 [main] INFO org.cs5800.weatheralert.messaging.InMemoryMessageBroker -- [InMemoryBroker] publishing alert id=694ad36c-7214-4b04-b617-91186851b8e1 city=Phoenix severity=WARNING
+23:52:39.924 [main] INFO org.cs5800.weatheralert.patterns.AlertOrchestratorFacade -- No subscriptions for city=Nowhere
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.039 s -- in org.cs5800.weatheralert.patterns.FacadeTest
+[INFO] Running org.cs5800.weatheralert.patterns.ObserverTest
+23:52:39.927 [main] INFO org.cs5800.weatheralert.patterns.TemperatureThresholdObserver -- [Observer] threshold crossed for city=Chicago temp=30.0°C
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.002 s -- in org.cs5800.weatheralert.patterns.ObserverTest
+[INFO] Running org.cs5800.weatheralert.acceptance.WeatherAlertAcceptanceTest
+23:52:39.931 [main] INFO org.cs5800.weatheralert.patterns.AlertOrchestratorFacade -- Fetched weather for city=Calm temp=15.0°C source=mock
+23:52:39.932 [main] INFO org.cs5800.weatheralert.patterns.AlertOrchestratorFacade -- Fetched weather for city=Minneapolis temp=-10.0°C source=mock
+23:52:39.932 [main] INFO org.cs5800.weatheralert.patterns.TemperatureThresholdObserver -- [Observer] threshold crossed for city=Minneapolis temp=-10.0°C
+23:52:39.932 [main] INFO org.cs5800.weatheralert.messaging.InMemoryMessageBroker -- [InMemoryBroker] publishing alert id=3615d0e4-b88c-4bee-9de2-954eb473b017 city=Minneapolis severity=CRITICAL
+23:52:39.932 [main] INFO org.cs5800.weatheralert.messaging.NotificationAlertConsumer -- [Consumer] received alert id=3615d0e4-b88c-4bee-9de2-954eb473b017 channel=EMAIL
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.003 s -- in org.cs5800.weatheralert.acceptance.WeatherAlertAcceptanceTest
+[INFO] Running org.cs5800.weatheralert.domain.BuilderTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.002 s -- in org.cs5800.weatheralert.domain.BuilderTest
+[INFO] Running org.cs5800.weatheralert.domain.AlertFactoryTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.002 s -- in org.cs5800.weatheralert.domain.AlertFactoryTest
+[INFO] Running org.cs5800.weatheralert.gateway.ProxyCacheTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.045 s -- in org.cs5800.weatheralert.gateway.ProxyCacheTest
+[INFO] Running org.cs5800.weatheralert.gateway.AdapterParsingTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.138 s -- in org.cs5800.weatheralert.gateway.AdapterParsingTest
+[INFO] Running org.cs5800.weatheralert.WeatherAlertApplicationTest
+23:52:40.160 [main] INFO org.springframework.test.context.support.AnnotationConfigContextLoaderUtils -- Could not detect default configuration classes for test class [org.cs5800.weatheralert.WeatherAlertApplicationTest]: WeatherAlertApplicationTest does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+23:52:40.203 [main] INFO org.springframework.boot.test.context.SpringBootTestContextBootstrapper -- Found @SpringBootConfiguration org.cs5800.weatheralert.WeatherAlertApplication for test class org.cs5800.weatheralert.WeatherAlertApplicationTest
+2026-12-04T23:52:40.382-08:00  INFO 2378 --- [           main] o.c.w.WeatherAlertApplicationTest        : Starting WeatherAlertApplicationTest using Java 21.0.12.1 with PID 2378 (started by hoangtuhuynh in /Users/hoangtuhuynh/Desktop/GIT/final/final/part2-distributed)
+2026-12-04T23:52:40.384-08:00  INFO 2378 --- [           main] o.c.w.WeatherAlertApplicationTest        : No active profile set, falling back to 1 default profile: "default"
+2026-12-04T23:52:40.925-08:00  INFO 2378 --- [           main] o.c.w.WeatherAlertApplicationTest        : Started WeatherAlertApplicationTest in 0.669 seconds (process running for 1.298)
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+WARNING: A Java agent has been loaded dynamically (/Users/hoangtuhuynh/.m2/repository/net/bytebuddy/byte-buddy-agent/1.14.19/byte-buddy-agent-1.14.19.jar)
+WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+WARNING: Dynamic loading of agents will be disallowed by default in a future release
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.141 s -- in org.cs5800.weatheralert.WeatherAlertApplicationTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 19, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  2.612 s
+[INFO] Finished at: 2026-12-04T23:52:41-08:00
+[INFO] ------------------------------------------------------------------------

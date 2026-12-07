@@ -1,0 +1,2084 @@
+===== SOURCE CODE PRINTOUT — part1-monolith =====
+Generated: Fri Dec  4 23:49:02 PST 2026
+
+
+########## src/main/java/studyhub/StudyHubDriver.java ##########
+
+package studyhub;
+
+import studyhub.model.Booking;
+import studyhub.model.BookingRequest;
+import studyhub.model.RoomType;
+import studyhub.model.UserRole;
+
+import java.time.LocalDateTime;
+
+/**
+ * Console demo — happy path, waitlist, undo, decorators, and pricing strategies.
+ */
+public class StudyHubDriver {
+
+    public static void main(String[] args) {
+        System.out.println("=== Campus Study Room Booking Hub (MONOLITH) ===");
+        StudyHubFacade hub = new StudyHubFacade();
+
+        System.out.println();
+        System.out.println("=== Register Rooms (Factory Method) ===");
+        hub.registerRoom(RoomType.QUIET, "Q1", "Silent Stack");
+        hub.registerRoom(RoomType.GROUP, "G1", "Collab Pod");
+        hub.registerRoom(RoomType.MULTIMEDIA, "M1", "Media Lab");
+
+        System.out.println();
+        System.out.println("=== Book with Decorators + Student Pricing ===");
+        LocalDateTime start = LocalDateTime.of(2026, 5, 1, 10, 0);
+        LocalDateTime end = start.plusHours(2);
+        BookingRequest studentReq = new BookingRequest.Builder()
+                .userId("stu-alice")
+                .roomId("G1")
+                .start(start)
+                .end(end)
+                .role(UserRole.STUDENT)
+                .build();
+        Booking b1 = hub.book(studentReq, true, true, false);
+        System.out.println("Booked: " + b1);
+
+        System.out.println();
+        System.out.println("=== Lifecycle: check-in -> complete ===");
+        hub.checkIn(b1.getId());
+        hub.complete(b1.getId());
+        System.out.println("Final state: " + hub.findBooking(b1.getId()).orElseThrow());
+
+        System.out.println();
+        System.out.println("=== Faculty booking + Peak pricing demo ===");
+        BookingRequest facultyReq = new BookingRequest.Builder()
+                .userId("fac-bob")
+                .roomId("M1")
+                .start(LocalDateTime.of(2026, 5, 1, 12, 0))
+                .end(LocalDateTime.of(2026, 5, 1, 14, 0))
+                .role(UserRole.FACULTY)
+                .build();
+        Booking b2 = hub.book(facultyReq, true, false, true);
+        System.out.println("Faculty booked: " + b2);
+
+        BookingRequest peakReq = new BookingRequest.Builder()
+                .userId("stu-cara")
+                .roomId("Q1")
+                .start(LocalDateTime.of(2026, 5, 1, 18, 0))
+                .end(LocalDateTime.of(2026, 5, 1, 19, 0))
+                .role(UserRole.STUDENT)
+                .build();
+        Booking b3 = hub.bookWithPeakPricing(peakReq, false, false, false);
+        System.out.println("Peak booked: " + b3);
+
+        System.out.println();
+        System.out.println("=== Waitlist: user waits for G1, then cancel frees it ===");
+        hub.joinWaitlist("G1", "stu-dana");
+        // Re-book G1 then cancel to trigger waitlist
+        BookingRequest rebook = new BookingRequest.Builder()
+                .userId("stu-eve")
+                .roomId("G1")
+                .start(LocalDateTime.of(2026, 5, 2, 9, 0))
+                .end(LocalDateTime.of(2026, 5, 2, 11, 0))
+                .role(UserRole.STUDENT)
+                .build();
+        Booking b4 = hub.book(rebook, false, true, false);
+        System.out.println("Holding G1: " + b4);
+        hub.cancel(b4.getId());
+        System.out.println("Waitlist notifications: " + hub.getWaitlist().getNotifications());
+
+        System.out.println();
+        System.out.println("=== Undo last cancel (Command) ===");
+        hub.undo();
+        System.out.println("After undo, booking " + b4.getId() + " state="
+                + hub.findBooking(b4.getId()).map(Booking::getStateName).orElse("gone"));
+        System.out.println("Room G1 available="
+                + hub.findRoom("G1").map(r -> r.isAvailable()).orElse(false));
+
+        System.out.println();
+        System.out.println("=== List all bookings ===");
+        hub.listBookings().forEach(b -> System.out.println("  " + b));
+
+        System.out.println();
+        System.out.println("=== Demo complete ===");
+    }
+}
+
+########## src/main/java/studyhub/StudyHubFacade.java ##########
+
+package studyhub;
+
+import studyhub.command.BookRoomCommand;
+import studyhub.command.CancelBookingCommand;
+import studyhub.command.CommandInvoker;
+import studyhub.config.StudyHubConfig;
+import studyhub.decorator.BasicRoomService;
+import studyhub.decorator.CateringAddon;
+import studyhub.decorator.ProjectorAddon;
+import studyhub.decorator.RoomService;
+import studyhub.decorator.WhiteboardAddon;
+import studyhub.factory.RoomFactory;
+import studyhub.model.Booking;
+import studyhub.model.BookingRequest;
+import studyhub.model.Room;
+import studyhub.model.RoomType;
+import studyhub.observer.BookingSubject;
+import studyhub.observer.ConsoleNotifier;
+import studyhub.observer.WaitlistService;
+import studyhub.pricing.PeakHourPricing;
+import studyhub.pricing.PricingContext;
+import studyhub.pricing.PricingStrategy;
+import studyhub.repository.InMemoryBookingRepository;
+import studyhub.repository.InMemoryRoomRepository;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * Facade — single entry point used by Driver and acceptance tests.
+ */
+public class StudyHubFacade {
+
+    private final StudyHubConfig config = StudyHubConfig.getInstance();
+    private final RoomFactory roomFactory = new RoomFactory();
+    private final InMemoryRoomRepository rooms = new InMemoryRoomRepository();
+    private final InMemoryBookingRepository bookings = new InMemoryBookingRepository();
+    private final BookingSubject subject = new BookingSubject();
+    private final WaitlistService waitlist = new WaitlistService();
+    private final ConsoleNotifier emailNotifier = new ConsoleNotifier("EMAIL");
+    private final CommandInvoker invoker = new CommandInvoker();
+
+    public StudyHubFacade() {
+        subject.attach(waitlist);
+        subject.attach(emailNotifier);
+        System.out.println("[Facade] Ready — " + config);
+    }
+
+    public StudyHubConfig getConfig() {
+        return config;
+    }
+
+    public WaitlistService getWaitlist() {
+        return waitlist;
+    }
+
+    public CommandInvoker getInvoker() {
+        return invoker;
+    }
+
+    public Room registerRoom(RoomType type, String id, String name) {
+        Room room = roomFactory.createRoom(type, id, name);
+        rooms.save(room);
+        System.out.println("[Facade] Registered " + room);
+        return room;
+    }
+
+    public Room registerRoom(RoomType type, String id, String name, int capacity) {
+        Room room = roomFactory.createRoom(type, id, name, capacity);
+        rooms.save(room);
+        System.out.println("[Facade] Registered " + room);
+        return room;
+    }
+
+    public void joinWaitlist(String roomId, String userId) {
+        waitlist.join(roomId, userId);
+    }
+
+    /**
+     * Book with optional add-ons. Add-on flags: projector, whiteboard, catering.
+     */
+    public Booking book(BookingRequest request, boolean projector, boolean whiteboard, boolean catering) {
+        return book(request, projector, whiteboard, catering, PricingContext.forRole(request.getRole()));
+    }
+
+    public Booking book(BookingRequest request, boolean projector, boolean whiteboard,
+                        boolean catering, PricingStrategy strategy) {
+        RoomService service = new BasicRoomService(
+                rooms.findById(request.getRoomId()).map(Room::getName).orElse(request.getRoomId()));
+        if (projector) {
+            service = new ProjectorAddon(service);
+        }
+        if (whiteboard) {
+            service = new WhiteboardAddon(service);
+        }
+        if (catering) {
+            service = new CateringAddon(service);
+        }
+        System.out.println("[Facade] Service: " + service.getDescription()
+                + " (addon $" + String.format("%.2f", service.getCost()) + ")");
+
+        BookRoomCommand cmd = new BookRoomCommand(
+                rooms, bookings, subject, request, service, strategy);
+        invoker.execute(cmd);
+        Booking booking = cmd.getCreated();
+        booking.confirm();
+        return booking;
+    }
+
+    /** Book using PeakHourPricing regardless of role. */
+    public Booking bookWithPeakPricing(BookingRequest request, boolean projector,
+                                       boolean whiteboard, boolean catering) {
+        return book(request, projector, whiteboard, catering, new PeakHourPricing());
+    }
+
+    public void cancel(String bookingId) {
+        CancelBookingCommand cmd = new CancelBookingCommand(rooms, bookings, subject, bookingId);
+        invoker.execute(cmd);
+    }
+
+    public boolean undo() {
+        return invoker.undo();
+    }
+
+    public void checkIn(String bookingId) {
+        Booking booking = requireBooking(bookingId);
+        booking.checkIn();
+    }
+
+    public void complete(String bookingId) {
+        Booking booking = requireBooking(bookingId);
+        booking.complete();
+        rooms.findById(booking.getRoomId()).ifPresent(room -> {
+            room.setAvailable(true);
+            subject.notifyObservers("ROOM_FREED", room.getId(),
+                    "Booking " + bookingId + " completed");
+        });
+    }
+
+    public List<Booking> listBookings() {
+        return new ArrayList<>(bookings.findAll());
+    }
+
+    public Collection<Room> listRooms() {
+        return rooms.findAll();
+    }
+
+    public Optional<Booking> findBooking(String id) {
+        return bookings.findById(id);
+    }
+
+    public Optional<Room> findRoom(String id) {
+        return rooms.findById(id);
+    }
+
+    private Booking requireBooking(String bookingId) {
+        return bookings.findById(bookingId)
+                .orElseThrow(() -> new IllegalArgumentException("Unknown booking: " + bookingId));
+    }
+}
+
+########## src/main/java/studyhub/command/BookRoomCommand.java ##########
+
+package studyhub.command;
+
+import studyhub.decorator.RoomService;
+import studyhub.model.Booking;
+import studyhub.model.BookingRequest;
+import studyhub.model.Room;
+import studyhub.observer.BookingSubject;
+import studyhub.pricing.PricingContext;
+import studyhub.pricing.PricingStrategy;
+import studyhub.repository.InMemoryBookingRepository;
+import studyhub.repository.InMemoryRoomRepository;
+
+/**
+ * Command — book a room (undo restores availability and removes booking).
+ */
+public class BookRoomCommand implements Command {
+
+    private final InMemoryRoomRepository rooms;
+    private final InMemoryBookingRepository bookings;
+    private final BookingSubject subject;
+    private final BookingRequest request;
+    private final RoomService service;
+    private final PricingStrategy pricingStrategy;
+    private Booking created;
+
+    public BookRoomCommand(InMemoryRoomRepository rooms,
+                           InMemoryBookingRepository bookings,
+                           BookingSubject subject,
+                           BookingRequest request,
+                           RoomService service,
+                           PricingStrategy pricingStrategy) {
+        this.rooms = rooms;
+        this.bookings = bookings;
+        this.subject = subject;
+        this.request = request;
+        this.service = service;
+        this.pricingStrategy = pricingStrategy;
+    }
+
+    @Override
+    public void execute() {
+        Room room = rooms.findById(request.getRoomId())
+                .orElseThrow(() -> new IllegalArgumentException("Unknown room: " + request.getRoomId()));
+        if (!room.isAvailable()) {
+            throw new IllegalStateException("Room " + room.getId() + " is not available");
+        }
+        PricingContext ctx = new PricingContext(pricingStrategy);
+        double price = ctx.price(room, request, service.getCost());
+        created = new Booking(
+                request.getUserId(),
+                request.getRoomId(),
+                request.getStart(),
+                request.getEnd(),
+                request.getRole(),
+                service.getDescription(),
+                price
+        );
+        created.submit();
+        room.setAvailable(false);
+        bookings.save(created);
+        subject.notifyObservers("BOOKED", room.getId(),
+                "Booking " + created.getId() + " for " + request.getUserId()
+                        + " price=" + String.format("%.2f", price));
+        System.out.println("[Book] Created " + created);
+    }
+
+    @Override
+    public void undo() {
+        if (created == null) {
+            return;
+        }
+        rooms.findById(created.getRoomId()).ifPresent(room -> room.setAvailable(true));
+        bookings.remove(created.getId());
+        subject.notifyObservers("ROOM_FREED", created.getRoomId(),
+                "Undo booking " + created.getId());
+        System.out.println("[Book] Undone booking " + created.getId());
+        created = null;
+    }
+
+    public Booking getCreated() {
+        return created;
+    }
+
+    @Override
+    public String description() {
+        return "BookRoom user=" + request.getUserId() + " room=" + request.getRoomId();
+    }
+}
+
+########## src/main/java/studyhub/command/CancelBookingCommand.java ##########
+
+package studyhub.command;
+
+import studyhub.model.Booking;
+import studyhub.observer.BookingSubject;
+import studyhub.repository.InMemoryBookingRepository;
+import studyhub.repository.InMemoryRoomRepository;
+
+/**
+ * Command — cancel a booking and free the room (undo re-confirms if possible).
+ */
+public class CancelBookingCommand implements Command {
+
+    private final InMemoryRoomRepository rooms;
+    private final InMemoryBookingRepository bookings;
+    private final BookingSubject subject;
+    private final String bookingId;
+    private Booking cancelled;
+    private String priorState;
+
+    public CancelBookingCommand(InMemoryRoomRepository rooms,
+                                InMemoryBookingRepository bookings,
+                                BookingSubject subject,
+                                String bookingId) {
+        this.rooms = rooms;
+        this.bookings = bookings;
+        this.subject = subject;
+        this.bookingId = bookingId;
+    }
+
+    @Override
+    public void execute() {
+        cancelled = bookings.findById(bookingId)
+                .orElseThrow(() -> new IllegalArgumentException("Unknown booking: " + bookingId));
+        priorState = cancelled.getStateName();
+        cancelled.cancel();
+        rooms.findById(cancelled.getRoomId()).ifPresent(room -> room.setAvailable(true));
+        subject.notifyObservers("ROOM_FREED", cancelled.getRoomId(),
+                "Cancelled booking " + cancelled.getId() + " (was " + priorState + ")");
+        System.out.println("[Cancel] Cancelled " + cancelled.getId());
+    }
+
+    @Override
+    public void undo() {
+        if (cancelled == null) {
+            return;
+        }
+        // Restore to Confirmed if it was Pending or Confirmed before cancel
+        if ("Pending".equals(priorState) || "Confirmed".equals(priorState)) {
+            cancelled.setState(new studyhub.state.ConfirmedState());
+            rooms.findById(cancelled.getRoomId()).ifPresent(room -> room.setAvailable(false));
+            subject.notifyObservers("BOOKED", cancelled.getRoomId(),
+                    "Undo cancel — booking " + cancelled.getId() + " restored to Confirmed");
+            System.out.println("[Cancel] Undo restore " + cancelled.getId() + " -> Confirmed");
+        } else {
+            System.out.println("[Cancel] Undo skipped — prior state was " + priorState);
+        }
+    }
+
+    @Override
+    public String description() {
+        return "CancelBooking id=" + bookingId;
+    }
+}
+
+########## src/main/java/studyhub/command/Command.java ##########
+
+package studyhub.command;
+
+/**
+ * Command — encapsulate an undoable action.
+ */
+public interface Command {
+    void execute();
+    void undo();
+    String description();
+}
+
+########## src/main/java/studyhub/command/CommandInvoker.java ##########
+
+package studyhub.command;
+
+import java.util.ArrayDeque;
+import java.util.Deque;
+
+public class CommandInvoker {
+
+    private final Deque<Command> history = new ArrayDeque<>();
+
+    public void execute(Command command) {
+        System.out.println("[Command] Execute: " + command.description());
+        command.execute();
+        history.push(command);
+    }
+
+    public boolean undo() {
+        if (history.isEmpty()) {
+            System.out.println("[Command] Nothing to undo");
+            return false;
+        }
+        Command last = history.pop();
+        System.out.println("[Command] Undo: " + last.description());
+        last.undo();
+        return true;
+    }
+
+    public int historySize() {
+        return history.size();
+    }
+
+    public void clear() {
+        history.clear();
+    }
+}
+
+########## src/main/java/studyhub/config/StudyHubConfig.java ##########
+
+package studyhub.config;
+
+/**
+ * Singleton — campus-wide configuration (name, currency, capacity rules).
+ */
+public final class StudyHubConfig {
+
+    private static volatile StudyHubConfig instance;
+
+    private final String campusName;
+    private final String currency;
+    private final int defaultQuietCapacity;
+    private final int defaultGroupCapacity;
+    private final int defaultMultimediaCapacity;
+    private final double baseHourlyRate;
+
+    private StudyHubConfig() {
+        this.campusName = "CS5800 University";
+        this.currency = "USD";
+        this.defaultQuietCapacity = 1;
+        this.defaultGroupCapacity = 8;
+        this.defaultMultimediaCapacity = 6;
+        this.baseHourlyRate = 10.0;
+    }
+
+    public static StudyHubConfig getInstance() {
+        if (instance == null) {
+            synchronized (StudyHubConfig.class) {
+                if (instance == null) {
+                    instance = new StudyHubConfig();
+                }
+            }
+        }
+        return instance;
+    }
+
+    /** Test-only reset so unit tests can assert singleton identity cleanly. */
+    static void resetForTests() {
+        synchronized (StudyHubConfig.class) {
+            instance = null;
+        }
+    }
+
+    public String getCampusName() {
+        return campusName;
+    }
+
+    public String getCurrency() {
+        return currency;
+    }
+
+    public int getDefaultQuietCapacity() {
+        return defaultQuietCapacity;
+    }
+
+    public int getDefaultGroupCapacity() {
+        return defaultGroupCapacity;
+    }
+
+    public int getDefaultMultimediaCapacity() {
+        return defaultMultimediaCapacity;
+    }
+
+    public double getBaseHourlyRate() {
+        return baseHourlyRate;
+    }
+
+    @Override
+    public String toString() {
+        return "StudyHubConfig{campus='" + campusName + "', currency=" + currency
+                + ", baseHourlyRate=" + baseHourlyRate + "}";
+    }
+}
+
+########## src/main/java/studyhub/decorator/BasicRoomService.java ##########
+
+package studyhub.decorator;
+
+public class BasicRoomService implements RoomService {
+
+    private final String roomName;
+
+    public BasicRoomService(String roomName) {
+        this.roomName = roomName;
+    }
+
+    @Override
+    public String getDescription() {
+        return "Basic booking for " + roomName;
+    }
+
+    @Override
+    public double getCost() {
+        return 0.0;
+    }
+}
+
+########## src/main/java/studyhub/decorator/CateringAddon.java ##########
+
+package studyhub.decorator;
+
+public class CateringAddon extends RoomServiceDecorator {
+
+    public CateringAddon(RoomService wrapped) {
+        super(wrapped);
+    }
+
+    @Override
+    public String getDescription() {
+        return wrapped.getDescription() + " + Catering";
+    }
+
+    @Override
+    public double getCost() {
+        return wrapped.getCost() + 15.0;
+    }
+}
+
+########## src/main/java/studyhub/decorator/ProjectorAddon.java ##########
+
+package studyhub.decorator;
+
+public class ProjectorAddon extends RoomServiceDecorator {
+
+    public ProjectorAddon(RoomService wrapped) {
+        super(wrapped);
+    }
+
+    @Override
+    public String getDescription() {
+        return wrapped.getDescription() + " + Projector";
+    }
+
+    @Override
+    public double getCost() {
+        return wrapped.getCost() + 5.0;
+    }
+}
+
+########## src/main/java/studyhub/decorator/RoomService.java ##########
+
+package studyhub.decorator;
+
+/**
+ * Decorator component — room booking service with optional add-ons.
+ */
+public interface RoomService {
+    String getDescription();
+    double getCost();
+}
+
+########## src/main/java/studyhub/decorator/RoomServiceDecorator.java ##########
+
+package studyhub.decorator;
+
+public abstract class RoomServiceDecorator implements RoomService {
+
+    protected final RoomService wrapped;
+
+    protected RoomServiceDecorator(RoomService wrapped) {
+        this.wrapped = wrapped;
+    }
+
+    @Override
+    public String getDescription() {
+        return wrapped.getDescription();
+    }
+
+    @Override
+    public double getCost() {
+        return wrapped.getCost();
+    }
+}
+
+########## src/main/java/studyhub/decorator/WhiteboardAddon.java ##########
+
+package studyhub.decorator;
+
+public class WhiteboardAddon extends RoomServiceDecorator {
+
+    public WhiteboardAddon(RoomService wrapped) {
+        super(wrapped);
+    }
+
+    @Override
+    public String getDescription() {
+        return wrapped.getDescription() + " + Whiteboard";
+    }
+
+    @Override
+    public double getCost() {
+        return wrapped.getCost() + 2.0;
+    }
+}
+
+########## src/main/java/studyhub/factory/RoomFactory.java ##########
+
+package studyhub.factory;
+
+import studyhub.config.StudyHubConfig;
+import studyhub.model.GroupRoom;
+import studyhub.model.MultimediaRoom;
+import studyhub.model.QuietRoom;
+import studyhub.model.Room;
+import studyhub.model.RoomType;
+
+/**
+ * Factory Method — creates QuietRoom / GroupRoom / MultimediaRoom by type.
+ */
+public class RoomFactory {
+
+    public Room createRoom(RoomType type, String id, String name) {
+        StudyHubConfig config = StudyHubConfig.getInstance();
+        return switch (type) {
+            case QUIET -> new QuietRoom(id, name, config.getDefaultQuietCapacity());
+            case GROUP -> new GroupRoom(id, name, config.getDefaultGroupCapacity());
+            case MULTIMEDIA -> new MultimediaRoom(id, name, config.getDefaultMultimediaCapacity());
+        };
+    }
+
+    public Room createRoom(RoomType type, String id, String name, int capacity) {
+        return switch (type) {
+            case QUIET -> new QuietRoom(id, name, capacity);
+            case GROUP -> new GroupRoom(id, name, capacity);
+            case MULTIMEDIA -> new MultimediaRoom(id, name, capacity);
+        };
+    }
+}
+
+########## src/main/java/studyhub/model/Booking.java ##########
+
+package studyhub.model;
+
+import studyhub.state.BookingState;
+import studyhub.state.IdleState;
+
+import java.time.LocalDateTime;
+import java.util.UUID;
+
+public class Booking {
+
+    private final String id;
+    private final String userId;
+    private final String roomId;
+    private final LocalDateTime start;
+    private final LocalDateTime end;
+    private final UserRole role;
+    private final String serviceDescription;
+    private final double price;
+    private BookingState state;
+
+    public Booking(String userId, String roomId, LocalDateTime start, LocalDateTime end,
+                   UserRole role, String serviceDescription, double price) {
+        this.id = UUID.randomUUID().toString().substring(0, 8);
+        this.userId = userId;
+        this.roomId = roomId;
+        this.start = start;
+        this.end = end;
+        this.role = role;
+        this.serviceDescription = serviceDescription;
+        this.price = price;
+        this.state = new IdleState();
+    }
+
+    public String getId() {
+        return id;
+    }
+
+    public String getUserId() {
+        return userId;
+    }
+
+    public String getRoomId() {
+        return roomId;
+    }
+
+    public LocalDateTime getStart() {
+        return start;
+    }
+
+    public LocalDateTime getEnd() {
+        return end;
+    }
+
+    public UserRole getRole() {
+        return role;
+    }
+
+    public String getServiceDescription() {
+        return serviceDescription;
+    }
+
+    public double getPrice() {
+        return price;
+    }
+
+    public BookingState getState() {
+        return state;
+    }
+
+    public String getStateName() {
+        return state.name();
+    }
+
+    public void setState(BookingState state) {
+        this.state = state;
+    }
+
+    public void submit() {
+        state.submit(this);
+    }
+
+    public void confirm() {
+        state.confirm(this);
+    }
+
+    public void checkIn() {
+        state.checkIn(this);
+    }
+
+    public void complete() {
+        state.complete(this);
+    }
+
+    public void cancel() {
+        state.cancel(this);
+    }
+
+    @Override
+    public String toString() {
+        return "Booking{" + id + " user=" + userId + " room=" + roomId
+                + " state=" + state.name() + " price=" + String.format("%.2f", price)
+                + " svc='" + serviceDescription + "'}";
+    }
+}
+
+########## src/main/java/studyhub/model/BookingRequest.java ##########
+
+package studyhub.model;
+
+import java.time.LocalDateTime;
+import java.util.Objects;
+
+/**
+ * Builder — constructs an immutable booking request step by step.
+ */
+public final class BookingRequest {
+
+    private final String userId;
+    private final String roomId;
+    private final LocalDateTime start;
+    private final LocalDateTime end;
+    private final UserRole role;
+
+    private BookingRequest(Builder builder) {
+        this.userId = builder.userId;
+        this.roomId = builder.roomId;
+        this.start = builder.start;
+        this.end = builder.end;
+        this.role = builder.role;
+    }
+
+    public String getUserId() {
+        return userId;
+    }
+
+    public String getRoomId() {
+        return roomId;
+    }
+
+    public LocalDateTime getStart() {
+        return start;
+    }
+
+    public LocalDateTime getEnd() {
+        return end;
+    }
+
+    public UserRole getRole() {
+        return role;
+    }
+
+    public long durationHours() {
+        long hours = java.time.Duration.between(start, end).toHours();
+        return Math.max(hours, 1);
+    }
+
+    @Override
+    public String toString() {
+        return "BookingRequest{user=" + userId + ", room=" + roomId
+                + ", " + start + " -> " + end + ", role=" + role + "}";
+    }
+
+    public static class Builder {
+        private String userId;
+        private String roomId;
+        private LocalDateTime start;
+        private LocalDateTime end;
+        private UserRole role = UserRole.STUDENT;
+
+        public Builder userId(String userId) {
+            this.userId = userId;
+            return this;
+        }
+
+        public Builder roomId(String roomId) {
+            this.roomId = roomId;
+            return this;
+        }
+
+        public Builder start(LocalDateTime start) {
+            this.start = start;
+            return this;
+        }
+
+        public Builder end(LocalDateTime end) {
+            this.end = end;
+            return this;
+        }
+
+        public Builder role(UserRole role) {
+            this.role = role;
+            return this;
+        }
+
+        public BookingRequest build() {
+            Objects.requireNonNull(userId, "userId required");
+            Objects.requireNonNull(roomId, "roomId required");
+            Objects.requireNonNull(start, "start required");
+            Objects.requireNonNull(end, "end required");
+            Objects.requireNonNull(role, "role required");
+            if (!end.isAfter(start)) {
+                throw new IllegalArgumentException("end must be after start");
+            }
+            return new BookingRequest(this);
+        }
+    }
+}
+
+########## src/main/java/studyhub/model/GroupRoom.java ##########
+
+package studyhub.model;
+
+public class GroupRoom extends Room {
+
+    public GroupRoom(String id, String name, int capacity) {
+        super(id, name, RoomType.GROUP, capacity);
+    }
+
+    @Override
+    public double typeMultiplier() {
+        return 1.25;
+    }
+}
+
+########## src/main/java/studyhub/model/MultimediaRoom.java ##########
+
+package studyhub.model;
+
+public class MultimediaRoom extends Room {
+
+    public MultimediaRoom(String id, String name, int capacity) {
+        super(id, name, RoomType.MULTIMEDIA, capacity);
+    }
+
+    @Override
+    public double typeMultiplier() {
+        return 1.5;
+    }
+}
+
+########## src/main/java/studyhub/model/QuietRoom.java ##########
+
+package studyhub.model;
+
+public class QuietRoom extends Room {
+
+    public QuietRoom(String id, String name, int capacity) {
+        super(id, name, RoomType.QUIET, capacity);
+    }
+
+    @Override
+    public double typeMultiplier() {
+        return 1.0;
+    }
+}
+
+########## src/main/java/studyhub/model/Room.java ##########
+
+package studyhub.model;
+
+public abstract class Room {
+
+    private final String id;
+    private final String name;
+    private final RoomType type;
+    private final int capacity;
+    private boolean available;
+
+    protected Room(String id, String name, RoomType type, int capacity) {
+        this.id = id;
+        this.name = name;
+        this.type = type;
+        this.capacity = capacity;
+        this.available = true;
+    }
+
+    public String getId() {
+        return id;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public RoomType getType() {
+        return type;
+    }
+
+    public int getCapacity() {
+        return capacity;
+    }
+
+    public boolean isAvailable() {
+        return available;
+    }
+
+    public void setAvailable(boolean available) {
+        this.available = available;
+    }
+
+    public abstract double typeMultiplier();
+
+    @Override
+    public String toString() {
+        return type + " room '" + name + "' [" + id + "] cap=" + capacity
+                + " available=" + available;
+    }
+}
+
+########## src/main/java/studyhub/model/RoomType.java ##########
+
+package studyhub.model;
+
+public enum RoomType {
+    QUIET,
+    GROUP,
+    MULTIMEDIA
+}
+
+########## src/main/java/studyhub/model/UserRole.java ##########
+
+package studyhub.model;
+
+public enum UserRole {
+    STUDENT,
+    FACULTY
+}
+
+########## src/main/java/studyhub/observer/BookingObserver.java ##########
+
+package studyhub.observer;
+
+/**
+ * Observer — notified when booking events occur (e.g. room freed).
+ */
+public interface BookingObserver {
+    void update(String event, String roomId, String details);
+}
+
+########## src/main/java/studyhub/observer/BookingSubject.java ##########
+
+package studyhub.observer;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class BookingSubject {
+
+    private final List<BookingObserver> observers = new ArrayList<>();
+
+    public void attach(BookingObserver observer) {
+        observers.add(observer);
+    }
+
+    public void detach(BookingObserver observer) {
+        observers.remove(observer);
+    }
+
+    public void notifyObservers(String event, String roomId, String details) {
+        for (BookingObserver observer : observers) {
+            observer.update(event, roomId, details);
+        }
+    }
+
+    public int observerCount() {
+        return observers.size();
+    }
+}
+
+########## src/main/java/studyhub/observer/ConsoleNotifier.java ##########
+
+package studyhub.observer;
+
+/**
+ * EmailNotifier stand-in — prints console notifications.
+ */
+public class ConsoleNotifier implements BookingObserver {
+
+    private final String channel;
+
+    public ConsoleNotifier() {
+        this("EMAIL");
+    }
+
+    public ConsoleNotifier(String channel) {
+        this.channel = channel;
+    }
+
+    @Override
+    public void update(String event, String roomId, String details) {
+        System.out.println("[Notifier/" + channel + "] event=" + event
+                + " room=" + roomId + " :: " + details);
+    }
+}
+
+########## src/main/java/studyhub/observer/WaitlistService.java ##########
+
+package studyhub.observer;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedList;
+import java.util.List;
+import java.util.Map;
+import java.util.Queue;
+
+/**
+ * WaitlistObserver — queues interested users and notifies when a room frees.
+ */
+public class WaitlistService implements BookingObserver {
+
+    private final Map<String, Queue<String>> waitlists = new HashMap<>();
+    private final List<String> notifications = new ArrayList<>();
+
+    public void join(String roomId, String userId) {
+        waitlists.computeIfAbsent(roomId, k -> new LinkedList<>()).add(userId);
+        System.out.println("[Waitlist] " + userId + " joined waitlist for room " + roomId);
+    }
+
+    public boolean hasWaiters(String roomId) {
+        Queue<String> q = waitlists.get(roomId);
+        return q != null && !q.isEmpty();
+    }
+
+    public List<String> getNotifications() {
+        return List.copyOf(notifications);
+    }
+
+    @Override
+    public void update(String event, String roomId, String details) {
+        if (!"ROOM_FREED".equals(event)) {
+            return;
+        }
+        Queue<String> q = waitlists.get(roomId);
+        if (q == null || q.isEmpty()) {
+            return;
+        }
+        String next = q.poll();
+        String msg = "Notify " + next + ": room " + roomId + " is now available (" + details + ")";
+        notifications.add(msg);
+        System.out.println("[Waitlist] " + msg);
+    }
+}
+
+########## src/main/java/studyhub/pricing/FacultyPricing.java ##########
+
+package studyhub.pricing;
+
+import studyhub.config.StudyHubConfig;
+import studyhub.model.BookingRequest;
+import studyhub.model.Room;
+
+public class FacultyPricing implements PricingStrategy {
+
+    private static final double FACULTY_DISCOUNT = 0.70;
+
+    @Override
+    public double calculate(Room room, BookingRequest request, double addonCost) {
+        double base = StudyHubConfig.getInstance().getBaseHourlyRate()
+                * room.typeMultiplier()
+                * request.durationHours();
+        return (base + addonCost) * FACULTY_DISCOUNT;
+    }
+
+    @Override
+    public String name() {
+        return "FacultyPricing (30% off)";
+    }
+}
+
+########## src/main/java/studyhub/pricing/PeakHourPricing.java ##########
+
+package studyhub.pricing;
+
+import studyhub.config.StudyHubConfig;
+import studyhub.model.BookingRequest;
+import studyhub.model.Room;
+
+/**
+ * Peak hours (11–14 and 17–20) get a surcharge; otherwise standard rate.
+ */
+public class PeakHourPricing implements PricingStrategy {
+
+    private static final double PEAK_MULTIPLIER = 1.4;
+
+    @Override
+    public double calculate(Room room, BookingRequest request, double addonCost) {
+        double base = StudyHubConfig.getInstance().getBaseHourlyRate()
+                * room.typeMultiplier()
+                * request.durationHours();
+        double subtotal = base + addonCost;
+        if (isPeak(request.getStart().getHour())) {
+            return subtotal * PEAK_MULTIPLIER;
+        }
+        return subtotal;
+    }
+
+    private boolean isPeak(int hour) {
+        return (hour >= 11 && hour < 14) || (hour >= 17 && hour < 20);
+    }
+
+    @Override
+    public String name() {
+        return "PeakHourPricing (1.4x in peak windows)";
+    }
+}
+
+########## src/main/java/studyhub/pricing/PricingContext.java ##########
+
+package studyhub.pricing;
+
+import studyhub.model.BookingRequest;
+import studyhub.model.Room;
+import studyhub.model.UserRole;
+
+public class PricingContext {
+
+    private PricingStrategy strategy;
+
+    public PricingContext(PricingStrategy strategy) {
+        this.strategy = strategy;
+    }
+
+    public void setStrategy(PricingStrategy strategy) {
+        this.strategy = strategy;
+    }
+
+    public PricingStrategy getStrategy() {
+        return strategy;
+    }
+
+    public double price(Room room, BookingRequest request, double addonCost) {
+        System.out.println("[Pricing] Using " + strategy.name());
+        return strategy.calculate(room, request, addonCost);
+    }
+
+    public static PricingStrategy forRole(UserRole role) {
+        return role == UserRole.FACULTY ? new FacultyPricing() : new StudentPricing();
+    }
+}
+
+########## src/main/java/studyhub/pricing/PricingStrategy.java ##########
+
+package studyhub.pricing;
+
+import studyhub.model.BookingRequest;
+import studyhub.model.Room;
+
+/**
+ * Strategy — interchangeable pricing algorithms.
+ */
+public interface PricingStrategy {
+    double calculate(Room room, BookingRequest request, double addonCost);
+    String name();
+}
+
+########## src/main/java/studyhub/pricing/StudentPricing.java ##########
+
+package studyhub.pricing;
+
+import studyhub.config.StudyHubConfig;
+import studyhub.model.BookingRequest;
+import studyhub.model.Room;
+
+public class StudentPricing implements PricingStrategy {
+
+    private static final double STUDENT_DISCOUNT = 0.85;
+
+    @Override
+    public double calculate(Room room, BookingRequest request, double addonCost) {
+        double base = StudyHubConfig.getInstance().getBaseHourlyRate()
+                * room.typeMultiplier()
+                * request.durationHours();
+        return (base + addonCost) * STUDENT_DISCOUNT;
+    }
+
+    @Override
+    public String name() {
+        return "StudentPricing (15% off)";
+    }
+}
+
+########## src/main/java/studyhub/repository/InMemoryBookingRepository.java ##########
+
+package studyhub.repository;
+
+import studyhub.model.Booking;
+
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+
+public class InMemoryBookingRepository {
+
+    private final Map<String, Booking> bookings = new LinkedHashMap<>();
+
+    public void save(Booking booking) {
+        bookings.put(booking.getId(), booking);
+    }
+
+    public Optional<Booking> findById(String id) {
+        return Optional.ofNullable(bookings.get(id));
+    }
+
+    public Collection<Booking> findAll() {
+        return bookings.values();
+    }
+
+    public void remove(String id) {
+        bookings.remove(id);
+    }
+
+    public void clear() {
+        bookings.clear();
+    }
+}
+
+########## src/main/java/studyhub/repository/InMemoryRoomRepository.java ##########
+
+package studyhub.repository;
+
+import studyhub.model.Room;
+
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+
+public class InMemoryRoomRepository {
+
+    private final Map<String, Room> rooms = new LinkedHashMap<>();
+
+    public void save(Room room) {
+        rooms.put(room.getId(), room);
+    }
+
+    public Optional<Room> findById(String id) {
+        return Optional.ofNullable(rooms.get(id));
+    }
+
+    public Collection<Room> findAll() {
+        return rooms.values();
+    }
+
+    public void clear() {
+        rooms.clear();
+    }
+}
+
+########## src/main/java/studyhub/state/BookingState.java ##########
+
+package studyhub.state;
+
+import studyhub.model.Booking;
+
+/**
+ * State — booking lifecycle transitions.
+ */
+public interface BookingState {
+    String name();
+
+    default void submit(Booking booking) {
+        throw new IllegalStateException("Cannot submit from state " + name());
+    }
+
+    void confirm(Booking booking);
+    void checkIn(Booking booking);
+    void complete(Booking booking);
+    void cancel(Booking booking);
+}
+
+########## src/main/java/studyhub/state/CancelledState.java ##########
+
+package studyhub.state;
+
+import studyhub.model.Booking;
+
+public class CancelledState implements BookingState {
+
+    @Override
+    public String name() {
+        return "Cancelled";
+    }
+
+    @Override
+    public void confirm(Booking booking) {
+        throw new IllegalStateException("Booking was Cancelled");
+    }
+
+    @Override
+    public void checkIn(Booking booking) {
+        throw new IllegalStateException("Booking was Cancelled");
+    }
+
+    @Override
+    public void complete(Booking booking) {
+        throw new IllegalStateException("Booking was Cancelled");
+    }
+
+    @Override
+    public void cancel(Booking booking) {
+        throw new IllegalStateException("Already Cancelled");
+    }
+}
+
+########## src/main/java/studyhub/state/CheckedInState.java ##########
+
+package studyhub.state;
+
+import studyhub.model.Booking;
+
+public class CheckedInState implements BookingState {
+
+    @Override
+    public String name() {
+        return "CheckedIn";
+    }
+
+    @Override
+    public void confirm(Booking booking) {
+        throw new IllegalStateException("Already checked in");
+    }
+
+    @Override
+    public void checkIn(Booking booking) {
+        throw new IllegalStateException("Already CheckedIn");
+    }
+
+    @Override
+    public void complete(Booking booking) {
+        booking.setState(new CompletedState());
+        System.out.println("[State] CheckedIn -> Completed");
+    }
+
+    @Override
+    public void cancel(Booking booking) {
+        throw new IllegalStateException("Cannot cancel after check-in; complete the session");
+    }
+}
+
+########## src/main/java/studyhub/state/CompletedState.java ##########
+
+package studyhub.state;
+
+import studyhub.model.Booking;
+
+public class CompletedState implements BookingState {
+
+    @Override
+    public String name() {
+        return "Completed";
+    }
+
+    @Override
+    public void confirm(Booking booking) {
+        throw new IllegalStateException("Booking already Completed");
+    }
+
+    @Override
+    public void checkIn(Booking booking) {
+        throw new IllegalStateException("Booking already Completed");
+    }
+
+    @Override
+    public void complete(Booking booking) {
+        throw new IllegalStateException("Already Completed");
+    }
+
+    @Override
+    public void cancel(Booking booking) {
+        throw new IllegalStateException("Cannot cancel a Completed booking");
+    }
+}
+
+########## src/main/java/studyhub/state/ConfirmedState.java ##########
+
+package studyhub.state;
+
+import studyhub.model.Booking;
+
+public class ConfirmedState implements BookingState {
+
+    @Override
+    public String name() {
+        return "Confirmed";
+    }
+
+    @Override
+    public void confirm(Booking booking) {
+        throw new IllegalStateException("Already Confirmed");
+    }
+
+    @Override
+    public void checkIn(Booking booking) {
+        booking.setState(new CheckedInState());
+        System.out.println("[State] Confirmed -> CheckedIn");
+    }
+
+    @Override
+    public void complete(Booking booking) {
+        throw new IllegalStateException("Must check in before completing");
+    }
+
+    @Override
+    public void cancel(Booking booking) {
+        booking.setState(new CancelledState());
+        System.out.println("[State] Confirmed -> Cancelled");
+    }
+}
+
+########## src/main/java/studyhub/state/IdleState.java ##########
+
+package studyhub.state;
+
+import studyhub.model.Booking;
+
+public class IdleState implements BookingState {
+
+    @Override
+    public String name() {
+        return "Idle";
+    }
+
+    @Override
+    public void submit(Booking booking) {
+        booking.setState(new PendingState());
+        System.out.println("[State] Idle -> Pending");
+    }
+
+    @Override
+    public void confirm(Booking booking) {
+        throw new IllegalStateException("Cannot confirm an idle booking; submit first");
+    }
+
+    @Override
+    public void checkIn(Booking booking) {
+        throw new IllegalStateException("Cannot check in while Idle");
+    }
+
+    @Override
+    public void complete(Booking booking) {
+        throw new IllegalStateException("Cannot complete while Idle");
+    }
+
+    @Override
+    public void cancel(Booking booking) {
+        booking.setState(new CancelledState());
+        System.out.println("[State] Idle -> Cancelled");
+    }
+}
+
+########## src/main/java/studyhub/state/PendingState.java ##########
+
+package studyhub.state;
+
+import studyhub.model.Booking;
+
+public class PendingState implements BookingState {
+
+    @Override
+    public String name() {
+        return "Pending";
+    }
+
+    @Override
+    public void confirm(Booking booking) {
+        booking.setState(new ConfirmedState());
+        System.out.println("[State] Pending -> Confirmed");
+    }
+
+    @Override
+    public void checkIn(Booking booking) {
+        throw new IllegalStateException("Cannot check in while Pending; confirm first");
+    }
+
+    @Override
+    public void complete(Booking booking) {
+        throw new IllegalStateException("Cannot complete while Pending");
+    }
+
+    @Override
+    public void cancel(Booking booking) {
+        booking.setState(new CancelledState());
+        System.out.println("[State] Pending -> Cancelled");
+    }
+}
+
+########## src/test/java/studyhub/BookingStateTest.java ##########
+
+package studyhub;
+
+import org.junit.jupiter.api.Test;
+import studyhub.model.Booking;
+import studyhub.model.UserRole;
+
+import java.time.LocalDateTime;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+class BookingStateTest {
+
+    private Booking newBooking() {
+        return new Booking("u1", "R1",
+                LocalDateTime.of(2026, 5, 1, 10, 0),
+                LocalDateTime.of(2026, 5, 1, 12, 0),
+                UserRole.STUDENT, "basic", 20.0);
+    }
+
+    @Test
+    void happyPathIdleToCompleted() {
+        Booking b = newBooking();
+        assertEquals("Idle", b.getStateName());
+        b.submit();
+        assertEquals("Pending", b.getStateName());
+        b.confirm();
+        assertEquals("Confirmed", b.getStateName());
+        b.checkIn();
+        assertEquals("CheckedIn", b.getStateName());
+        b.complete();
+        assertEquals("Completed", b.getStateName());
+    }
+
+    @Test
+    void cancelFromConfirmed() {
+        Booking b = newBooking();
+        b.submit();
+        b.confirm();
+        b.cancel();
+        assertEquals("Cancelled", b.getStateName());
+    }
+
+    @Test
+    void illegalTransitionsThrow() {
+        Booking b = newBooking();
+        assertThrows(IllegalStateException.class, b::confirm);
+        b.submit();
+        assertThrows(IllegalStateException.class, b::checkIn);
+        b.confirm();
+        b.checkIn();
+        assertThrows(IllegalStateException.class, b::cancel);
+        b.complete();
+        assertThrows(IllegalStateException.class, b::cancel);
+    }
+}
+
+########## src/test/java/studyhub/CommandInvokerTest.java ##########
+
+package studyhub;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import studyhub.command.BookRoomCommand;
+import studyhub.command.CommandInvoker;
+import studyhub.decorator.BasicRoomService;
+import studyhub.factory.RoomFactory;
+import studyhub.model.BookingRequest;
+import studyhub.model.RoomType;
+import studyhub.model.UserRole;
+import studyhub.observer.BookingSubject;
+import studyhub.pricing.StudentPricing;
+import studyhub.repository.InMemoryBookingRepository;
+import studyhub.repository.InMemoryRoomRepository;
+
+import java.time.LocalDateTime;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class CommandInvokerTest {
+
+    private InMemoryRoomRepository rooms;
+    private InMemoryBookingRepository bookings;
+    private BookingSubject subject;
+    private CommandInvoker invoker;
+
+    @BeforeEach
+    void setUp() {
+        rooms = new InMemoryRoomRepository();
+        bookings = new InMemoryBookingRepository();
+        subject = new BookingSubject();
+        invoker = new CommandInvoker();
+        rooms.save(new RoomFactory().createRoom(RoomType.QUIET, "Q1", "Quiet"));
+    }
+
+    @Test
+    void executeAndUndoBook() {
+        BookingRequest req = new BookingRequest.Builder()
+                .userId("u1")
+                .roomId("Q1")
+                .start(LocalDateTime.of(2026, 5, 1, 10, 0))
+                .end(LocalDateTime.of(2026, 5, 1, 11, 0))
+                .role(UserRole.STUDENT)
+                .build();
+        BookRoomCommand cmd = new BookRoomCommand(
+                rooms, bookings, subject, req, new BasicRoomService("Quiet"), new StudentPricing());
+        invoker.execute(cmd);
+        assertEquals(1, bookings.findAll().size());
+        assertFalse(rooms.findById("Q1").orElseThrow().isAvailable());
+
+        assertTrue(invoker.undo());
+        assertEquals(0, bookings.findAll().size());
+        assertTrue(rooms.findById("Q1").orElseThrow().isAvailable());
+    }
+
+    @Test
+    void undoEmptyReturnsFalse() {
+        assertFalse(invoker.undo());
+    }
+}
+
+########## src/test/java/studyhub/DecoratorTest.java ##########
+
+package studyhub;
+
+import org.junit.jupiter.api.Test;
+import studyhub.decorator.BasicRoomService;
+import studyhub.decorator.CateringAddon;
+import studyhub.decorator.ProjectorAddon;
+import studyhub.decorator.RoomService;
+import studyhub.decorator.WhiteboardAddon;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class DecoratorTest {
+
+    @Test
+    void stacksAddonsAndCosts() {
+        RoomService service = new BasicRoomService("Lab");
+        service = new ProjectorAddon(service);
+        service = new WhiteboardAddon(service);
+        service = new CateringAddon(service);
+
+        assertEquals(0 + 5 + 2 + 15, service.getCost(), 0.001);
+        assertTrue(service.getDescription().contains("Projector"));
+        assertTrue(service.getDescription().contains("Whiteboard"));
+        assertTrue(service.getDescription().contains("Catering"));
+    }
+
+    @Test
+    void basicServiceHasZeroAddonCost() {
+        RoomService basic = new BasicRoomService("Only");
+        assertEquals(0.0, basic.getCost());
+        assertEquals("Basic booking for Only", basic.getDescription());
+    }
+}
+
+########## src/test/java/studyhub/ObserverTest.java ##########
+
+package studyhub;
+
+import org.junit.jupiter.api.Test;
+import studyhub.observer.BookingSubject;
+import studyhub.observer.ConsoleNotifier;
+import studyhub.observer.WaitlistService;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ObserverTest {
+
+    @Test
+    void waitlistNotifiedWhenRoomFreed() {
+        BookingSubject subject = new BookingSubject();
+        WaitlistService waitlist = new WaitlistService();
+        subject.attach(waitlist);
+        subject.attach(new ConsoleNotifier());
+
+        waitlist.join("G1", "stu-dana");
+        subject.notifyObservers("ROOM_FREED", "G1", "cancelled");
+
+        assertEquals(1, waitlist.getNotifications().size());
+        assertTrue(waitlist.getNotifications().get(0).contains("stu-dana"));
+        assertTrue(waitlist.getNotifications().get(0).contains("G1"));
+    }
+
+    @Test
+    void nonFreeEventsDoNotDrainWaitlist() {
+        BookingSubject subject = new BookingSubject();
+        WaitlistService waitlist = new WaitlistService();
+        subject.attach(waitlist);
+        waitlist.join("G1", "stu-dana");
+        subject.notifyObservers("BOOKED", "G1", "taken");
+        assertTrue(waitlist.hasWaiters("G1"));
+        assertEquals(0, waitlist.getNotifications().size());
+    }
+}
+
+########## src/test/java/studyhub/PricingStrategyTest.java ##########
+
+package studyhub;
+
+import org.junit.jupiter.api.Test;
+import studyhub.factory.RoomFactory;
+import studyhub.model.BookingRequest;
+import studyhub.model.Room;
+import studyhub.model.RoomType;
+import studyhub.model.UserRole;
+import studyhub.pricing.FacultyPricing;
+import studyhub.pricing.PeakHourPricing;
+import studyhub.pricing.PricingContext;
+import studyhub.pricing.StudentPricing;
+
+import java.time.LocalDateTime;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class PricingStrategyTest {
+
+    private final Room room = new RoomFactory().createRoom(RoomType.GROUP, "G1", "Pod");
+
+    private BookingRequest request(UserRole role, int hour) {
+        LocalDateTime start = LocalDateTime.of(2026, 5, 1, hour, 0);
+        return new BookingRequest.Builder()
+                .userId("u1")
+                .roomId("G1")
+                .start(start)
+                .end(start.plusHours(2))
+                .role(role)
+                .build();
+    }
+
+    @Test
+    void studentPricingAppliesDiscount() {
+        double price = new StudentPricing().calculate(room, request(UserRole.STUDENT, 10), 0);
+        // base 10 * 1.25 * 2 = 25; * 0.85 = 21.25
+        assertEquals(21.25, price, 0.001);
+    }
+
+    @Test
+    void facultyPricingCheaperThanStudent() {
+        BookingRequest req = request(UserRole.FACULTY, 10);
+        double student = new StudentPricing().calculate(room, req, 5);
+        double faculty = new FacultyPricing().calculate(room, req, 5);
+        assertTrue(faculty < student);
+    }
+
+    @Test
+    void peakHourAppliesSurcharge() {
+        PeakHourPricing peak = new PeakHourPricing();
+        double offPeak = peak.calculate(room, request(UserRole.STUDENT, 9), 0);
+        double onPeak = peak.calculate(room, request(UserRole.STUDENT, 12), 0);
+        assertEquals(offPeak * 1.4, onPeak, 0.001);
+    }
+
+    @Test
+    void pricingContextSelectsByRole() {
+        assertEquals("FacultyPricing (30% off)", PricingContext.forRole(UserRole.FACULTY).name());
+        assertEquals("StudentPricing (15% off)", PricingContext.forRole(UserRole.STUDENT).name());
+    }
+}
+
+########## src/test/java/studyhub/RoomFactoryTest.java ##########
+
+package studyhub;
+
+import org.junit.jupiter.api.Test;
+import studyhub.factory.RoomFactory;
+import studyhub.model.GroupRoom;
+import studyhub.model.MultimediaRoom;
+import studyhub.model.QuietRoom;
+import studyhub.model.Room;
+import studyhub.model.RoomType;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class RoomFactoryTest {
+
+    private final RoomFactory factory = new RoomFactory();
+
+    @Test
+    void createsQuietRoom() {
+        Room room = factory.createRoom(RoomType.QUIET, "Q1", "Quiet");
+        assertInstanceOf(QuietRoom.class, room);
+        assertEquals(RoomType.QUIET, room.getType());
+        assertEquals(1.0, room.typeMultiplier());
+    }
+
+    @Test
+    void createsGroupRoom() {
+        Room room = factory.createRoom(RoomType.GROUP, "G1", "Group", 10);
+        assertInstanceOf(GroupRoom.class, room);
+        assertEquals(10, room.getCapacity());
+        assertEquals(1.25, room.typeMultiplier());
+    }
+
+    @Test
+    void createsMultimediaRoom() {
+        Room room = factory.createRoom(RoomType.MULTIMEDIA, "M1", "Media");
+        assertInstanceOf(MultimediaRoom.class, room);
+        assertTrue(room.isAvailable());
+        assertEquals(1.5, room.typeMultiplier());
+    }
+}
+
+########## src/test/java/studyhub/StudyHubAcceptanceTest.java ##########
+
+package studyhub;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import studyhub.model.Booking;
+import studyhub.model.BookingRequest;
+import studyhub.model.RoomType;
+import studyhub.model.UserRole;
+
+import java.time.LocalDateTime;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class StudyHubAcceptanceTest {
+
+    private StudyHubFacade hub;
+
+    @BeforeEach
+    void setUp() {
+        hub = new StudyHubFacade();
+        hub.registerRoom(RoomType.GROUP, "G1", "Collab Pod");
+        hub.registerRoom(RoomType.QUIET, "Q1", "Silent Stack");
+    }
+
+    @Test
+    void fullLifecycleBookPayConfirmCheckInComplete() {
+        BookingRequest req = new BookingRequest.Builder()
+                .userId("stu-alice")
+                .roomId("G1")
+                .start(LocalDateTime.of(2026, 5, 1, 10, 0))
+                .end(LocalDateTime.of(2026, 5, 1, 12, 0))
+                .role(UserRole.STUDENT)
+                .build();
+
+        Booking booking = hub.book(req, true, false, false);
+        assertEquals("Confirmed", booking.getStateName());
+        assertTrue(booking.getPrice() > 0);
+        assertTrue(booking.getServiceDescription().contains("Projector"));
+        assertFalse(hub.findRoom("G1").orElseThrow().isAvailable());
+
+        hub.checkIn(booking.getId());
+        assertEquals("CheckedIn", hub.findBooking(booking.getId()).orElseThrow().getStateName());
+
+        hub.complete(booking.getId());
+        assertEquals("Completed", hub.findBooking(booking.getId()).orElseThrow().getStateName());
+        assertTrue(hub.findRoom("G1").orElseThrow().isAvailable());
+    }
+
+    @Test
+    void cancelWithUndoRestoresBooking() {
+        BookingRequest req = new BookingRequest.Builder()
+                .userId("fac-bob")
+                .roomId("Q1")
+                .start(LocalDateTime.of(2026, 5, 1, 9, 0))
+                .end(LocalDateTime.of(2026, 5, 1, 10, 0))
+                .role(UserRole.FACULTY)
+                .build();
+        Booking booking = hub.book(req, false, false, false);
+        String id = booking.getId();
+
+        hub.cancel(id);
+        assertEquals("Cancelled", hub.findBooking(id).orElseThrow().getStateName());
+        assertTrue(hub.findRoom("Q1").orElseThrow().isAvailable());
+
+        assertTrue(hub.undo());
+        assertEquals("Confirmed", hub.findBooking(id).orElseThrow().getStateName());
+        assertFalse(hub.findRoom("Q1").orElseThrow().isAvailable());
+    }
+
+    @Test
+    void waitlistNotifiedWhenRoomFreed() {
+        hub.joinWaitlist("G1", "stu-dana");
+
+        BookingRequest req = new BookingRequest.Builder()
+                .userId("stu-eve")
+                .roomId("G1")
+                .start(LocalDateTime.of(2026, 5, 2, 9, 0))
+                .end(LocalDateTime.of(2026, 5, 2, 11, 0))
+                .role(UserRole.STUDENT)
+                .build();
+        Booking booking = hub.book(req, false, true, false);
+        hub.cancel(booking.getId());
+
+        assertEquals(1, hub.getWaitlist().getNotifications().size());
+        assertTrue(hub.getWaitlist().getNotifications().get(0).contains("stu-dana"));
+    }
+}
+
+########## src/test/java/studyhub/StudyHubConfigTest.java ##########
+
+package studyhub;
+
+import org.junit.jupiter.api.Test;
+import studyhub.config.StudyHubConfig;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+
+class StudyHubConfigTest {
+
+    @Test
+    void singletonReturnsSameInstance() {
+        StudyHubConfig a = StudyHubConfig.getInstance();
+        StudyHubConfig b = StudyHubConfig.getInstance();
+        assertSame(a, b);
+    }
+
+    @Test
+    void exposesCampusDefaults() {
+        StudyHubConfig config = StudyHubConfig.getInstance();
+        assertEquals("CS5800 University", config.getCampusName());
+        assertEquals("USD", config.getCurrency());
+        assertEquals(10.0, config.getBaseHourlyRate());
+        assertEquals(1, config.getDefaultQuietCapacity());
+        assertEquals(8, config.getDefaultGroupCapacity());
+        assertEquals(6, config.getDefaultMultimediaCapacity());
+    }
+}
+
+########## pom.xml ##########
+
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>org.cs5800</groupId>
+    <artifactId>part1-monolith</artifactId>
+    <version>1.0-SNAPSHOT</version>
+    <packaging>jar</packaging>
+
+    <name>Campus Study Room Booking Hub (Monolith)</name>
+    <description>Part 1 — monolithic design-patterns application</description>
+
+    <properties>
+        <maven.compiler.source>21</maven.compiler.source>
+        <maven.compiler.target>21</maven.compiler.target>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <junit.version>5.11.4</junit.version>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>${junit.version}</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.5.2</version>
+            </plugin>
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.5.0</version>
+                <configuration>
+                    <mainClass>studyhub.StudyHubDriver</mainClass>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

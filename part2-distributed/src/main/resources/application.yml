@@ -1,0 +1,30 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: weather-alert-hub
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: guest
+    password: guest
+
+app:
+  # When true (default), use InMemoryMessageBroker so tests run without RabbitMQ/Docker.
+  # Set to false to publish/consume via real RabbitMQ (docker compose up -d).
+  demo-mode: true
+  rabbit:
+    exchange: weather.alerts
+    queue: weather.notifications
+    routing-key: alert.created
+  weather:
+    cache-ttl-ms: 60000
+    open-meteo-base-url: https://api.open-meteo.com/v1/forecast
+  thresholds:
+    default-min-temp-c: 0.0
+    default-max-temp-c: 35.0
+
+logging:
+  level:
+    org.cs5800.weatheralert: INFO

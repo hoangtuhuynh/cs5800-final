@@ -1,0 +1,61 @@
+Maven Surefire Test Results — part1-monolith
+Generated: Fri Dec  4 23:49:02 PST 2026
+
+studyhub.BookingStateTest: tests=3 failures=0 errors=0 skipped=0
+studyhub.CommandInvokerTest: tests=2 failures=0 errors=0 skipped=0
+studyhub.DecoratorTest: tests=2 failures=0 errors=0 skipped=0
+studyhub.ObserverTest: tests=2 failures=0 errors=0 skipped=0
+studyhub.PricingStrategyTest: tests=4 failures=0 errors=0 skipped=0
+studyhub.RoomFactoryTest: tests=3 failures=0 errors=0 skipped=0
+studyhub.StudyHubAcceptanceTest: tests=3 failures=0 errors=0 skipped=0
+studyhub.StudyHubConfigTest: tests=2 failures=0 errors=0 skipped=0
+
+Overall: ALL TESTS PASSED
+
+==== studyhub.BookingStateTest.txt ====
+-------------------------------------------------------------------------------
+Test set: studyhub.BookingStateTest
+-------------------------------------------------------------------------------
+Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.005 s -- in studyhub.BookingStateTest
+
+==== studyhub.CommandInvokerTest.txt ====
+-------------------------------------------------------------------------------
+Test set: studyhub.CommandInvokerTest
+-------------------------------------------------------------------------------
+Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.043 s -- in studyhub.CommandInvokerTest
+
+==== studyhub.DecoratorTest.txt ====
+-------------------------------------------------------------------------------
+Test set: studyhub.DecoratorTest
+-------------------------------------------------------------------------------
+Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.003 s -- in studyhub.DecoratorTest
+
+==== studyhub.ObserverTest.txt ====
+-------------------------------------------------------------------------------
+Test set: studyhub.ObserverTest
+-------------------------------------------------------------------------------
+Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.003 s -- in studyhub.ObserverTest
+
+==== studyhub.PricingStrategyTest.txt ====
+-------------------------------------------------------------------------------
+Test set: studyhub.PricingStrategyTest
+-------------------------------------------------------------------------------
+Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.004 s -- in studyhub.PricingStrategyTest
+
+==== studyhub.RoomFactoryTest.txt ====
+-------------------------------------------------------------------------------
+Test set: studyhub.RoomFactoryTest
+-------------------------------------------------------------------------------
+Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.002 s -- in studyhub.RoomFactoryTest
+
+==== studyhub.StudyHubAcceptanceTest.txt ====
+-------------------------------------------------------------------------------
+Test set: studyhub.StudyHubAcceptanceTest
+-------------------------------------------------------------------------------
+Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.016 s -- in studyhub.StudyHubAcceptanceTest
+
+==== studyhub.StudyHubConfigTest.txt ====
+-------------------------------------------------------------------------------
+Test set: studyhub.StudyHubConfigTest
+-------------------------------------------------------------------------------
+Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.002 s -- in studyhub.StudyHubConfigTest
