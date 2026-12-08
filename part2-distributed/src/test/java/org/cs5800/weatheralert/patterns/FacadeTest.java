@@ -37,8 +37,9 @@ class FacadeTest {
         subject.attach(observer);
 
         InMemoryMessageBroker broker = new InMemoryMessageBroker();
+        AlertEvaluationService evaluation = new AlertEvaluationService(subject, broker);
         AlertOrchestratorFacade facade = new AlertOrchestratorFacade(
-                provider, repo, subject, broker);
+                provider, repo, evaluation);
 
         List<WeatherAlert> alerts = facade.checkCity("Phoenix");
 
@@ -53,9 +54,10 @@ class FacadeTest {
         WeatherProvider provider = (city, lat, lon) -> {
             throw new AssertionError("should not fetch when no subscriptions");
         };
-        AlertOrchestratorFacade facade = new AlertOrchestratorFacade(
-                provider, new SubscriptionRepository(),
+        AlertEvaluationService evaluation = new AlertEvaluationService(
                 new TemperatureThresholdSubject(), new InMemoryMessageBroker());
+        AlertOrchestratorFacade facade = new AlertOrchestratorFacade(
+                provider, new SubscriptionRepository(), evaluation);
 
         assertTrue(facade.checkCity("Nowhere").isEmpty());
     }

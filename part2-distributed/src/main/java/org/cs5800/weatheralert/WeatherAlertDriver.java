@@ -19,6 +19,7 @@ import org.cs5800.weatheralert.notify.EmailChannel;
 import org.cs5800.weatheralert.notify.NotificationChannelRegistry;
 import org.cs5800.weatheralert.notify.PushChannel;
 import org.cs5800.weatheralert.notify.SmsChannel;
+import org.cs5800.weatheralert.patterns.AlertEvaluationService;
 import org.cs5800.weatheralert.patterns.AlertOrchestratorFacade;
 import org.cs5800.weatheralert.patterns.TemperatureThresholdObserver;
 import org.cs5800.weatheralert.patterns.TemperatureThresholdSubject;
@@ -61,8 +62,9 @@ public final class WeatherAlertDriver {
         TemperatureThresholdObserver observer = new TemperatureThresholdObserver();
         subject.attach(observer);
 
+        AlertEvaluationService evaluation = new AlertEvaluationService(subject, broker);
         AlertOrchestratorFacade facade = new AlertOrchestratorFacade(
-                provider, repository, subject, broker);
+                provider, repository, evaluation);
 
         Subscription boston = Subscription.builder()
                 .userId("user-42")

@@ -1,22 +1,20 @@
 package org.cs5800.weatheralert.patterns;
 
-import org.cs5800.weatheralert.domain.AlertFactory;
 import org.cs5800.weatheralert.domain.Subscription;
 import org.cs5800.weatheralert.domain.SubscriptionRepository;
 import org.cs5800.weatheralert.domain.WeatherAlert;
 import org.cs5800.weatheralert.gateway.WeatherProvider;
 import org.cs5800.weatheralert.gateway.WeatherSnapshot;
-import org.cs5800.weatheralert.messaging.AlertPublisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Facade pattern: coordinates fetch → evaluate (Observer) → create alert → publish.
+ * Facade pattern: coordinates fetch → evaluate/publish.
+ * Evaluation/publish details live in {@link AlertEvaluationService}.
  */
 @Service
 public class AlertOrchestratorFacade {
@@ -25,18 +23,15 @@ public class AlertOrchestratorFacade {
 
     private final WeatherProvider weatherProvider;
     private final SubscriptionRepository subscriptionRepository;
-    private final TemperatureThresholdSubject thresholdSubject;
-    private final AlertPublisher alertPublisher;
+    private final AlertEvaluationService evaluationService;
 
     public AlertOrchestratorFacade(
             @Qualifier("cachingWeatherProvider") WeatherProvider weatherProvider,
             SubscriptionRepository subscriptionRepository,
-            TemperatureThresholdSubject thresholdSubject,
-            AlertPublisher alertPublisher) {
+            AlertEvaluationService evaluationService) {
         this.weatherProvider = weatherProvider;
         this.subscriptionRepository = subscriptionRepository;
-        this.thresholdSubject = thresholdSubject;
-        this.alertPublisher = alertPublisher;
+        this.evaluationService = evaluationService;
     }
 
     /**
@@ -55,22 +50,7 @@ public class AlertOrchestratorFacade {
         log.info("Fetched weather for city={} temp={}°C source={}",
                 city, snapshot.temperatureC(), snapshot.source());
 
-        List<WeatherAlert> published = new ArrayList<>();
-        for (Subscription sub : subscriptions) {
-            boolean crossed = thresholdSubject.evaluateAndNotify(
-                    city, snapshot.temperatureC(), sub.getThreshold());
-            if (crossed) {
-                WeatherAlert alert = AlertFactory.createForThreshold(
-                        sub.getThreshold(),
-                        city,
-                        snapshot.temperatureC(),
-                        sub.getUserId(),
-                        sub.getChannel());
-                alertPublisher.publish(alert);
-                published.add(alert);
-            }
-        }
-        return published;
+        return evaluationService.evaluateAndPublish(city, snapshot, subscriptions);
     }
 
     /**

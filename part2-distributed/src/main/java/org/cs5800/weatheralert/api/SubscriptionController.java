@@ -3,10 +3,7 @@ package org.cs5800.weatheralert.api;
 import jakarta.validation.Valid;
 import org.cs5800.weatheralert.api.dto.SubscriptionRequest;
 import org.cs5800.weatheralert.api.dto.SubscriptionResponse;
-import org.cs5800.weatheralert.config.AppSettings;
-import org.cs5800.weatheralert.domain.Subscription;
-import org.cs5800.weatheralert.domain.SubscriptionRepository;
-import org.cs5800.weatheralert.domain.Threshold;
+import org.cs5800.weatheralert.domain.SubscriptionService;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -21,40 +18,20 @@ import java.util.List;
 @RequestMapping("/api/subscriptions")
 public class SubscriptionController {
 
-    private final SubscriptionRepository repository;
-    private final AppSettings settings;
+    private final SubscriptionService subscriptionService;
 
-    public SubscriptionController(SubscriptionRepository repository, AppSettings settings) {
-        this.repository = repository;
-        this.settings = settings;
+    public SubscriptionController(SubscriptionService subscriptionService) {
+        this.subscriptionService = subscriptionService;
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public SubscriptionResponse create(@Valid @RequestBody SubscriptionRequest request) {
-        double min = request.getMinTempC() != null
-                ? request.getMinTempC()
-                : settings.getDefaultMinTempC();
-        double max = request.getMaxTempC() != null
-                ? request.getMaxTempC()
-                : settings.getDefaultMaxTempC();
-
-        Subscription subscription = Subscription.builder()
-                .userId(request.getUserId())
-                .city(request.getCity())
-                .latitude(request.getLat())
-                .longitude(request.getLon())
-                .threshold(new Threshold(min, max))
-                .channel(request.getChannel().toUpperCase())
-                .build();
-
-        return SubscriptionResponse.from(repository.save(subscription));
+        return subscriptionService.create(request);
     }
 
     @GetMapping
     public List<SubscriptionResponse> list() {
-        return repository.findAll().stream()
-                .map(SubscriptionResponse::from)
-                .toList();
+        return subscriptionService.list();
     }
 }

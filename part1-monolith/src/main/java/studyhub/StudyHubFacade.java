@@ -1,14 +1,7 @@
 package studyhub;
 
-import studyhub.command.BookRoomCommand;
-import studyhub.command.CancelBookingCommand;
 import studyhub.command.CommandInvoker;
 import studyhub.config.StudyHubConfig;
-import studyhub.decorator.BasicRoomService;
-import studyhub.decorator.CateringAddon;
-import studyhub.decorator.ProjectorAddon;
-import studyhub.decorator.RoomService;
-import studyhub.decorator.WhiteboardAddon;
 import studyhub.factory.RoomFactory;
 import studyhub.model.Booking;
 import studyhub.model.BookingRequest;
@@ -22,6 +15,7 @@ import studyhub.pricing.PricingContext;
 import studyhub.pricing.PricingStrategy;
 import studyhub.repository.InMemoryBookingRepository;
 import studyhub.repository.InMemoryRoomRepository;
+import studyhub.service.BookingApplicationService;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -29,7 +23,8 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Facade — single entry point used by Driver and acceptance tests.
+ * Facade — thin single entry point used by Driver and acceptance tests.
+ * Booking lifecycle work is delegated to {@link BookingApplicationService}.
  */
 public class StudyHubFacade {
 
@@ -41,10 +36,12 @@ public class StudyHubFacade {
     private final WaitlistService waitlist = new WaitlistService();
     private final ConsoleNotifier emailNotifier = new ConsoleNotifier("EMAIL");
     private final CommandInvoker invoker = new CommandInvoker();
+    private final BookingApplicationService bookingService;
 
     public StudyHubFacade() {
         subject.attach(waitlist);
         subject.attach(emailNotifier);
+        this.bookingService = new BookingApplicationService(rooms, bookings, subject, invoker);
         System.out.println("[Facade] Ready — " + config);
     }
 
@@ -78,65 +75,34 @@ public class StudyHubFacade {
         waitlist.join(roomId, userId);
     }
 
-    /**
-     * Book with optional add-ons. Add-on flags: projector, whiteboard, catering.
-     */
     public Booking book(BookingRequest request, boolean projector, boolean whiteboard, boolean catering) {
         return book(request, projector, whiteboard, catering, PricingContext.forRole(request.getRole()));
     }
 
     public Booking book(BookingRequest request, boolean projector, boolean whiteboard,
                         boolean catering, PricingStrategy strategy) {
-        RoomService service = new BasicRoomService(
-                rooms.findById(request.getRoomId()).map(Room::getName).orElse(request.getRoomId()));
-        if (projector) {
-            service = new ProjectorAddon(service);
-        }
-        if (whiteboard) {
-            service = new WhiteboardAddon(service);
-        }
-        if (catering) {
-            service = new CateringAddon(service);
-        }
-        System.out.println("[Facade] Service: " + service.getDescription()
-                + " (addon $" + String.format("%.2f", service.getCost()) + ")");
-
-        BookRoomCommand cmd = new BookRoomCommand(
-                rooms, bookings, subject, request, service, strategy);
-        invoker.execute(cmd);
-        Booking booking = cmd.getCreated();
-        booking.confirm();
-        return booking;
+        return bookingService.book(request, projector, whiteboard, catering, strategy);
     }
 
-    /** Book using PeakHourPricing regardless of role. */
     public Booking bookWithPeakPricing(BookingRequest request, boolean projector,
                                        boolean whiteboard, boolean catering) {
         return book(request, projector, whiteboard, catering, new PeakHourPricing());
     }
 
     public void cancel(String bookingId) {
-        CancelBookingCommand cmd = new CancelBookingCommand(rooms, bookings, subject, bookingId);
-        invoker.execute(cmd);
+        bookingService.cancel(bookingId);
     }
 
     public boolean undo() {
-        return invoker.undo();
+        return bookingService.undo();
     }
 
     public void checkIn(String bookingId) {
-        Booking booking = requireBooking(bookingId);
-        booking.checkIn();
+        bookingService.checkIn(bookingId);
     }
 
     public void complete(String bookingId) {
-        Booking booking = requireBooking(bookingId);
-        booking.complete();
-        rooms.findById(booking.getRoomId()).ifPresent(room -> {
-            room.setAvailable(true);
-            subject.notifyObservers("ROOM_FREED", room.getId(),
-                    "Booking " + bookingId + " completed");
-        });
+        bookingService.complete(bookingId);
     }
 
     public List<Booking> listBookings() {
@@ -153,10 +119,5 @@ public class StudyHubFacade {
 
     public Optional<Room> findRoom(String id) {
         return rooms.findById(id);
-    }
-
-    private Booking requireBooking(String bookingId) {
-        return bookings.findById(bookingId)
-                .orElseThrow(() -> new IllegalArgumentException("Unknown booking: " + bookingId));
     }
 }

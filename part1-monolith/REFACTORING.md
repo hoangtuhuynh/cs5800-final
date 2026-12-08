@@ -1,27 +1,39 @@
-# Refactoring Notes — Toward the Facade
+# Refactoring Notes — Toward the Facade (and beyond)
 
-## Before
+## Before (initial draft on GitHub — commit `45e3c77`)
 
-Early sketches had `StudyHubDriver` talking directly to `InMemoryRoomRepository`, `InMemoryBookingRepository`, `BookRoomCommand` / `CancelBookingCommand`, and pricing classes. That scattered orchestration:
+`StudyHubFacade` owned too many details in one class:
 
-- Undo history lived in the Driver (easy to forget after cancel).
-- Pricing and add-on composition were duplicated wherever a booking was created.
-- Acceptance tests had to wire repositories + observers themselves.
-- A small change (e.g. notify waitlist on complete) meant editing every call site.
+- Decorator stacking (`ProjectorAddon` / `WhiteboardAddon` / `CateringAddon`) lived inline in `book(...)`
+- Book / cancel / check-in / complete / undo were all implemented directly in the facade
+- That made the facade harder to read and harder to unit-test in isolation
 
-## After
+Earlier sketches were even more coupled: Driver talked to repositories and commands directly, with undo history scattered at call sites.
 
-Everything goes through `StudyHubFacade`:
+## After (this refactor pass)
 
-- `registerRoom`, `book`, `cancel`, `undo`, `checkIn`, `complete`, `listBookings`
-- `CommandInvoker` undo stack is centralized inside the facade
-- Pricing is selected via `PricingStrategy` / `PricingContext` (role or peak)
-- Decorators compose add-ons inside `book(...)`
-- Observers (`WaitlistService`, `ConsoleNotifier`) attach once in the facade constructor
+Responsibilities split while keeping one public entry point:
+
+| Concern | Class |
+|---------|--------|
+| Public API for Driver + acceptance tests | `StudyHubFacade` (thin) |
+| Booking lifecycle + command execution | `BookingApplicationService` |
+| Decorator stack composition | `RoomAddonComposer` |
+| Undo stack | `CommandInvoker` (unchanged) |
+| Pricing / observers / state | existing pattern classes |
+
+Flow:
+
+```
+Driver / Tests → StudyHubFacade → BookingApplicationService
+                                      ├─ RoomAddonComposer (Decorator)
+                                      ├─ BookRoomCommand / CancelBookingCommand
+                                      └─ Booking state transitions + Observer notify
+```
 
 ## Benefit
 
-- **Single entry** for Driver and tests — simpler API surface
-- **Easier tests** — acceptance flows exercise one object
-- **Open/closed** — new pricing strategies or add-on decorators plug in without changing callers
-- **Consistent undo** — every book/cancel goes through the same invoker
+- **Single entry** still exists (Facade) — Driver/tests unchanged
+- **Cleaner separation** — facade wires; application service executes
+- **Easier to extend** — new add-ons only touch `RoomAddonComposer`
+- **Maintainability** — booking lifecycle changes no longer bloat the facade

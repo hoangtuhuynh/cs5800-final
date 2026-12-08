@@ -25,43 +25,43 @@
 [INFO]  T E S T S
 [INFO] -------------------------------------------------------
 [INFO] Running org.cs5800.weatheralert.notify.StrategyChannelTest
-[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.031 s -- in org.cs5800.weatheralert.notify.StrategyChannelTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.036 s -- in org.cs5800.weatheralert.notify.StrategyChannelTest
 [INFO] Running org.cs5800.weatheralert.patterns.FacadeTest
-23:52:39.919 [main] INFO org.cs5800.weatheralert.patterns.AlertOrchestratorFacade -- Fetched weather for city=Phoenix temp=40.0°C source=mock
-23:52:39.921 [main] INFO org.cs5800.weatheralert.patterns.TemperatureThresholdObserver -- [Observer] threshold crossed for city=Phoenix temp=40.0°C
-23:52:39.922 [main] INFO org.cs5800.weatheralert.messaging.InMemoryMessageBroker -- [InMemoryBroker] publishing alert id=694ad36c-7214-4b04-b617-91186851b8e1 city=Phoenix severity=WARNING
-23:52:39.924 [main] INFO org.cs5800.weatheralert.patterns.AlertOrchestratorFacade -- No subscriptions for city=Nowhere
-[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.039 s -- in org.cs5800.weatheralert.patterns.FacadeTest
+23:01:24.184 [main] INFO org.cs5800.weatheralert.patterns.AlertOrchestratorFacade -- Fetched weather for city=Phoenix temp=40.0°C source=mock
+23:01:24.186 [main] INFO org.cs5800.weatheralert.patterns.TemperatureThresholdObserver -- [Observer] threshold crossed for city=Phoenix temp=40.0°C
+23:01:24.187 [main] INFO org.cs5800.weatheralert.messaging.InMemoryMessageBroker -- [InMemoryBroker] publishing alert id=41d9116c-9792-409f-982a-1ea426d03bac city=Phoenix severity=WARNING
+23:01:24.188 [main] INFO org.cs5800.weatheralert.patterns.AlertOrchestratorFacade -- No subscriptions for city=Nowhere
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.046 s -- in org.cs5800.weatheralert.patterns.FacadeTest
 [INFO] Running org.cs5800.weatheralert.patterns.ObserverTest
-23:52:39.927 [main] INFO org.cs5800.weatheralert.patterns.TemperatureThresholdObserver -- [Observer] threshold crossed for city=Chicago temp=30.0°C
+23:01:24.191 [main] INFO org.cs5800.weatheralert.patterns.TemperatureThresholdObserver -- [Observer] threshold crossed for city=Chicago temp=30.0°C
 [INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.002 s -- in org.cs5800.weatheralert.patterns.ObserverTest
 [INFO] Running org.cs5800.weatheralert.acceptance.WeatherAlertAcceptanceTest
-23:52:39.931 [main] INFO org.cs5800.weatheralert.patterns.AlertOrchestratorFacade -- Fetched weather for city=Calm temp=15.0°C source=mock
-23:52:39.932 [main] INFO org.cs5800.weatheralert.patterns.AlertOrchestratorFacade -- Fetched weather for city=Minneapolis temp=-10.0°C source=mock
-23:52:39.932 [main] INFO org.cs5800.weatheralert.patterns.TemperatureThresholdObserver -- [Observer] threshold crossed for city=Minneapolis temp=-10.0°C
-23:52:39.932 [main] INFO org.cs5800.weatheralert.messaging.InMemoryMessageBroker -- [InMemoryBroker] publishing alert id=3615d0e4-b88c-4bee-9de2-954eb473b017 city=Minneapolis severity=CRITICAL
-23:52:39.932 [main] INFO org.cs5800.weatheralert.messaging.NotificationAlertConsumer -- [Consumer] received alert id=3615d0e4-b88c-4bee-9de2-954eb473b017 channel=EMAIL
-[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.003 s -- in org.cs5800.weatheralert.acceptance.WeatherAlertAcceptanceTest
+23:01:24.195 [main] INFO org.cs5800.weatheralert.patterns.AlertOrchestratorFacade -- Fetched weather for city=Calm temp=15.0°C source=mock
+23:01:24.197 [main] INFO org.cs5800.weatheralert.patterns.AlertOrchestratorFacade -- Fetched weather for city=Minneapolis temp=-10.0°C source=mock
+23:01:24.197 [main] INFO org.cs5800.weatheralert.patterns.TemperatureThresholdObserver -- [Observer] threshold crossed for city=Minneapolis temp=-10.0°C
+23:01:24.198 [main] INFO org.cs5800.weatheralert.messaging.InMemoryMessageBroker -- [InMemoryBroker] publishing alert id=88111768-642f-468f-971f-b3fdcbe0e629 city=Minneapolis severity=CRITICAL
+23:01:24.198 [main] INFO org.cs5800.weatheralert.messaging.NotificationAlertConsumer -- [Consumer] received alert id=88111768-642f-468f-971f-b3fdcbe0e629 channel=EMAIL
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.005 s -- in org.cs5800.weatheralert.acceptance.WeatherAlertAcceptanceTest
 [INFO] Running org.cs5800.weatheralert.domain.BuilderTest
-[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.002 s -- in org.cs5800.weatheralert.domain.BuilderTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.005 s -- in org.cs5800.weatheralert.domain.BuilderTest
 [INFO] Running org.cs5800.weatheralert.domain.AlertFactoryTest
 [INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.002 s -- in org.cs5800.weatheralert.domain.AlertFactoryTest
 [INFO] Running org.cs5800.weatheralert.gateway.ProxyCacheTest
-[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.045 s -- in org.cs5800.weatheralert.gateway.ProxyCacheTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.050 s -- in org.cs5800.weatheralert.gateway.ProxyCacheTest
 [INFO] Running org.cs5800.weatheralert.gateway.AdapterParsingTest
-[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.138 s -- in org.cs5800.weatheralert.gateway.AdapterParsingTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.143 s -- in org.cs5800.weatheralert.gateway.AdapterParsingTest
 [INFO] Running org.cs5800.weatheralert.WeatherAlertApplicationTest
-23:52:40.160 [main] INFO org.springframework.test.context.support.AnnotationConfigContextLoaderUtils -- Could not detect default configuration classes for test class [org.cs5800.weatheralert.WeatherAlertApplicationTest]: WeatherAlertApplicationTest does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
-23:52:40.203 [main] INFO org.springframework.boot.test.context.SpringBootTestContextBootstrapper -- Found @SpringBootConfiguration org.cs5800.weatheralert.WeatherAlertApplication for test class org.cs5800.weatheralert.WeatherAlertApplicationTest
-2026-12-04T23:52:40.382-08:00  INFO 2378 --- [           main] o.c.w.WeatherAlertApplicationTest        : Starting WeatherAlertApplicationTest using Java 21.0.12.1 with PID 2378 (started by hoangtuhuynh in /Users/hoangtuhuynh/Desktop/GIT/final/final/part2-distributed)
-2026-12-04T23:52:40.384-08:00  INFO 2378 --- [           main] o.c.w.WeatherAlertApplicationTest        : No active profile set, falling back to 1 default profile: "default"
-2026-12-04T23:52:40.925-08:00  INFO 2378 --- [           main] o.c.w.WeatherAlertApplicationTest        : Started WeatherAlertApplicationTest in 0.669 seconds (process running for 1.298)
+23:01:24.435 [main] INFO org.springframework.test.context.support.AnnotationConfigContextLoaderUtils -- Could not detect default configuration classes for test class [org.cs5800.weatheralert.WeatherAlertApplicationTest]: WeatherAlertApplicationTest does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+23:01:24.473 [main] INFO org.springframework.boot.test.context.SpringBootTestContextBootstrapper -- Found @SpringBootConfiguration org.cs5800.weatheralert.WeatherAlertApplication for test class org.cs5800.weatheralert.WeatherAlertApplicationTest
+2026-12-07T23:01:24.639-08:00  INFO 38771 --- [           main] o.c.w.WeatherAlertApplicationTest        : Starting WeatherAlertApplicationTest using Java 21.0.12.1 with PID 38771 (started by hoangtuhuynh in /Users/hoangtuhuynh/Desktop/GIT/final/final/part2-distributed)
+2026-12-07T23:01:24.640-08:00  INFO 38771 --- [           main] o.c.w.WeatherAlertApplicationTest        : No active profile set, falling back to 1 default profile: "default"
+2026-12-07T23:01:25.198-08:00  INFO 38771 --- [           main] o.c.w.WeatherAlertApplicationTest        : Started WeatherAlertApplicationTest in 0.681 seconds (process running for 1.302)
 OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
 WARNING: A Java agent has been loaded dynamically (/Users/hoangtuhuynh/.m2/repository/net/bytebuddy/byte-buddy-agent/1.14.19/byte-buddy-agent-1.14.19.jar)
 WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
 WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
 WARNING: Dynamic loading of agents will be disallowed by default in a future release
-[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.141 s -- in org.cs5800.weatheralert.WeatherAlertApplicationTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.475 s -- in org.cs5800.weatheralert.WeatherAlertApplicationTest
 [INFO] 
 [INFO] Results:
 [INFO] 
@@ -70,6 +70,6 @@ WARNING: Dynamic loading of agents will be disallowed by default in a future rel
 [INFO] ------------------------------------------------------------------------
 [INFO] BUILD SUCCESS
 [INFO] ------------------------------------------------------------------------
-[INFO] Total time:  2.612 s
-[INFO] Finished at: 2026-12-04T23:52:41-08:00
+[INFO] Total time:  3.071 s
+[INFO] Finished at: 2026-12-07T23:01:26-08:00
 [INFO] ------------------------------------------------------------------------

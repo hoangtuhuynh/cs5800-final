@@ -1,19 +1,15 @@
-# REFACTORING — From fat controller to distributed patterns
+# REFACTORING — From fat controller to distributed layers
 
-## Before (anti-pattern sketch)
+## Before (anti-pattern / initial draft)
 
-A single “god” controller did everything inline:
+A single controller (or fat facade) mixed HTTP, weather I/O, thresholds, and delivery:
 
 ```java
 @PostMapping("/alerts/check/{city}")
 public String check(@PathVariable String city) {
-    // 1. HTTP call to Open-Meteo buried in controller
     String json = httpClient.send(...).body();
     double temp = parseSomehow(json);
-
-    // 2. Hard-coded threshold logic
     if (temp < 0 || temp > 35) {
-        // 3. Direct console / email send — no messaging
         System.out.println("ALERT " + city + " " + temp);
         sendEmailSomehow(city, temp);
     }
@@ -21,49 +17,47 @@ public String check(@PathVariable String city) {
 }
 ```
 
+In the first GitHub draft, `SubscriptionController` still built domain objects itself,
+and `AlertOrchestratorFacade` both fetched weather and looped evaluate/publish inline.
+
 Problems:
 
-- Controllers know HTTP APIs, thresholds, delivery channels, and transport.
-- No test seam for weather (network required).
-- No broker — cannot scale consumers independently.
-- Channel choice and formatting duplicated / untestable.
-- Threshold crossings invisible to other components (no Observer).
+- Controllers knew domain construction details
+- Facade mixed “get weather” with “decide + publish”
+- Harder to test evaluate/publish without constructing the full orchestrator
 
-## After (current design)
-
-Responsibilities split across packages and patterns:
+## After (this refactor pass)
 
 | Concern | After |
 |---------|--------|
 | HTTP API surface | Thin `AlertController` / `SubscriptionController` |
-| Orchestration | `AlertOrchestratorFacade` (Facade) |
-| Weather I/O | `OpenMeteoWeatherAdapter` (Adapter) behind `WeatherProvider` |
-| Caching | `CachingWeatherProviderProxy` (Proxy) |
-| Threshold events | `TemperatureThresholdSubject` + Observer |
-| Alert construction | `AlertFactory` + Builders |
+| Subscription create/list | `SubscriptionService` |
+| Orchestration (fetch then evaluate) | `AlertOrchestratorFacade` |
+| Evaluate thresholds + publish | `AlertEvaluationService` |
+| Weather I/O | `OpenMeteoWeatherAdapter` (Adapter) + `CachingWeatherProviderProxy` |
+| Threshold events | Observer subject/observer |
 | Async boundary | `AlertPublisher` / `AlertConsumer` (Rabbit or in-memory) |
 | Delivery | Template Method sender + Strategy channels |
-| Defaults | Singleton `AppSettings` |
 
 ```
-Controller → Facade → [Proxy→Adapter | Observer | Factory | Publisher]
-                                              ↓
-                                         Consumer → Template → Strategy
+Controller → SubscriptionService / Facade
+Facade → WeatherProvider (Proxy→Adapter)
+       → AlertEvaluationService → Observer + Publisher → Consumer → Strategy
 ```
 
 ## Refactoring steps taken
 
-1. Extract `WeatherProvider` port; implement Open-Meteo Adapter with pure `parseResponse` for unit tests.
-2. Wrap provider with Caching Proxy (TTL).
-3. Move threshold evaluation to Observer subject; stop embedding `if (temp …)` in controllers.
+1. Extract `WeatherProvider` port; Open-Meteo Adapter with pure `parseResponse`.
+2. Wrap provider with Caching Proxy.
+3. Move threshold evaluation to Observer subject.
 4. Introduce Factory Method + Builders for alerts/subscriptions.
-5. Replace direct `sendEmail` with Strategy channels and Template Method pipeline.
-6. Insert messaging boundary (RabbitMQ) with demo-mode in-memory implementation sharing the same interfaces.
-7. Collapse controller orchestration into Facade so REST and `WeatherAlertDriver` share one path.
+5. Replace direct send with Strategy channels + Template Method pipeline.
+6. Insert messaging boundary (RabbitMQ / demo-mode in-memory).
+7. **Second pass:** extract `SubscriptionService` and `AlertEvaluationService` so controllers and facade stay thin.
 
 ## Result
 
 - Controllers stay HTTP-only.
-- Unit tests mock `WeatherProvider` — no network.
-- Acceptance test proves subscribe → check → channel delivery in demo-mode without Docker.
-- Switching to real RabbitMQ is a config flip (`app.demo-mode=false`) plus `docker compose up`.
+- Facade coordinates; evaluation/publish is independently testable.
+- Unit/acceptance tests pass in demo-mode without Docker.
+- Real RabbitMQ remains a config flip (`app.demo-mode=false`) plus `docker compose up`.

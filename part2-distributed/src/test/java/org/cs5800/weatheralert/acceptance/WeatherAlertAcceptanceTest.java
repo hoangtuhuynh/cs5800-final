@@ -14,6 +14,7 @@ import org.cs5800.weatheralert.notify.NotificationChannel;
 import org.cs5800.weatheralert.notify.NotificationChannelRegistry;
 import org.cs5800.weatheralert.notify.PushChannel;
 import org.cs5800.weatheralert.notify.SmsChannel;
+import org.cs5800.weatheralert.patterns.AlertEvaluationService;
 import org.cs5800.weatheralert.patterns.AlertOrchestratorFacade;
 import org.cs5800.weatheralert.patterns.TemperatureThresholdObserver;
 import org.cs5800.weatheralert.patterns.TemperatureThresholdSubject;
@@ -64,8 +65,9 @@ class WeatherAlertAcceptanceTest {
         TemperatureThresholdObserver observer = new TemperatureThresholdObserver();
         subject.attach(observer);
 
+        AlertEvaluationService evaluation = new AlertEvaluationService(subject, broker);
         AlertOrchestratorFacade facade = new AlertOrchestratorFacade(
-                mockWeather, repository, subject, broker);
+                mockWeather, repository, evaluation);
 
         // 1) Subscribe
         Subscription sub = Subscription.builder()
@@ -124,8 +126,10 @@ class WeatherAlertAcceptanceTest {
                 .channel("EMAIL")
                 .build());
 
+        AlertEvaluationService evaluation = new AlertEvaluationService(
+                new TemperatureThresholdSubject(), broker);
         AlertOrchestratorFacade facade = new AlertOrchestratorFacade(
-                mockWeather, repository, new TemperatureThresholdSubject(), broker);
+                mockWeather, repository, evaluation);
 
         assertTrue(facade.checkCity("Calm").isEmpty());
         assertTrue(deliveredMessages.isEmpty());
