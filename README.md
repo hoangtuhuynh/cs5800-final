@@ -36,22 +36,6 @@ docker compose up -d
 mvn spring-boot:run -Dspring-boot.run.arguments=--app.demo-mode=false
 ```
 
-## Submission checklist (from assignment)
-
-- [x] Part 1 monolith with context, requirements, use cases, architecture, UML, prompts
-- [x] Part 1 ≥7 design patterns (9) with locations + justifications → `part1-monolith/PATTERNS.md`
-- [x] Part 1 refactoring summary → `part1-monolith/REFACTORING.md`
-- [x] Part 1 unit + acceptance tests
-- [x] Part 2 different distributed app with service boundaries + communication flow
-- [x] Part 2 ≥7 design patterns (9) → `part2-distributed/PATTERNS.md`
-- [x] Part 2 open public API (Open-Meteo)
-- [x] Part 2 REST API you create (`/api/subscriptions`, `/api/alerts/check/{city}`, `/api/health`)
-- [x] Part 2 message broker (RabbitMQ + demo-mode in-memory bus)
-- [x] Part 2 refactoring summary → `part2-distributed/REFACTORING.md`
-- [x] Setup instructions in each module README
-- [ ] **GitHub links** — push each module (or this monorepo) and paste URLs in your submission
-- [ ] **Video** — one recording, two labeled segments (≤10 min each, ≤20 min total); see [`VIDEO_SCRIPT.md`](VIDEO_SCRIPT.md)
-
 ## Docs map
 
 | Doc | Part 1 | Part 2 |
