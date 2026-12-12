@@ -1,0 +1,43 @@
+@startuml Part1_Sequence_Book
+title Part 1 — Book Room Sequence
+
+skinparam defaultFontName Arial
+autonumber
+
+actor User
+participant StudyHubDriver as Driver
+participant StudyHubFacade as Facade
+participant BookingApplicationService as Service
+participant RoomAddonComposer as Composer
+participant CommandInvoker as Invoker
+participant BookRoomCommand as Cmd
+participant Booking as Booking
+participant BookingSubject as Subject
+
+User -> Driver : run demo
+activate Driver
+Driver -> Facade : book(request, projector, ...)
+activate Facade
+Facade -> Service : book(...)
+activate Service
+Service -> Composer : compose(roomName, addons)
+Composer --> Service : RoomService (decorators)
+Service -> Invoker : execute(BookRoomCommand)
+activate Invoker
+Invoker -> Cmd : execute()
+activate Cmd
+Cmd -> Booking : create + submit (Idle → Pending)
+Cmd -> Subject : notify BOOKED
+Cmd --> Invoker
+deactivate Cmd
+Invoker --> Service
+deactivate Invoker
+Service -> Booking : confirm() (Pending → Confirmed)
+Service --> Facade : Booking
+deactivate Service
+Facade --> Driver : Booking
+deactivate Facade
+Driver --> User : show booking result
+deactivate Driver
+
+@enduml

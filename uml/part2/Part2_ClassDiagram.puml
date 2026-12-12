@@ -1,0 +1,96 @@
+@startuml Part2_WeatherAlert_ClassDiagram
+!pragma layout smetana
+title Part 2 - Weather Alert Notification Hub (Class Diagram)
+
+skinparam classAttributeIconSize 0
+skinparam class {
+  BackgroundColor White
+  BorderColor Black
+}
+
+class SubscriptionController
+class AlertController
+class SubscriptionService
+class AlertOrchestratorFacade <<Facade>>
+class AlertEvaluationService
+class AppSettings <<Singleton>> {
+  + isDemoMode() : boolean
+}
+class AlertFactory <<Factory>> {
+  + createForThreshold() : WeatherAlert
+}
+
+class Subscription
+class SubscriptionBuilder {
+  + userId()
+  + city()
+  + build() : Subscription
+}
+class WeatherAlert
+class WeatherAlertBuilder {
+  + city()
+  + severity()
+  + build() : WeatherAlert
+}
+class Threshold
+
+interface WeatherProvider {
+  + fetchCurrent() : WeatherSnapshot
+}
+class OpenMeteoWeatherAdapter <<Adapter>>
+class CachingWeatherProviderProxy <<Proxy>>
+
+class TemperatureThresholdSubject <<Observer>>
+class TemperatureThresholdObserver
+
+interface AlertPublisher {
+  + publish(alert) : void
+}
+interface AlertConsumer {
+  + onAlert(alert) : void
+}
+class InMemoryMessageBroker
+class RabbitAlertPublisher
+class NotificationAlertConsumer
+
+abstract class AbstractNotificationSender <<Template>> {
+  + deliver(alert) : void
+}
+class ChannelNotificationSender
+
+interface NotificationChannel <<Strategy>> {
+  + send() : void
+}
+class EmailChannel
+class SmsChannel
+class PushChannel
+class NotificationChannelRegistry
+
+SubscriptionController --> SubscriptionService
+AlertController --> AlertOrchestratorFacade
+SubscriptionService --> Subscription
+SubscriptionService --> AppSettings
+AlertOrchestratorFacade --> WeatherProvider
+AlertOrchestratorFacade --> AlertEvaluationService
+AlertEvaluationService --> TemperatureThresholdSubject
+AlertEvaluationService --> AlertFactory
+AlertEvaluationService --> AlertPublisher
+OpenMeteoWeatherAdapter ..|> WeatherProvider
+CachingWeatherProviderProxy ..|> WeatherProvider
+CachingWeatherProviderProxy --> WeatherProvider : wraps
+TemperatureThresholdSubject --> TemperatureThresholdObserver
+InMemoryMessageBroker ..|> AlertPublisher
+RabbitAlertPublisher ..|> AlertPublisher
+NotificationAlertConsumer ..|> AlertConsumer
+InMemoryMessageBroker --> AlertConsumer
+ChannelNotificationSender --|> AbstractNotificationSender
+ChannelNotificationSender --> NotificationChannelRegistry
+EmailChannel ..|> NotificationChannel
+SmsChannel ..|> NotificationChannel
+PushChannel ..|> NotificationChannel
+NotificationChannelRegistry --> NotificationChannel
+SubscriptionBuilder --> Subscription : builds
+WeatherAlertBuilder --> WeatherAlert : builds
+AlertFactory --> WeatherAlert
+
+@enduml

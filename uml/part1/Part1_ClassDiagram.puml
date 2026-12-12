@@ -1,0 +1,146 @@
+@startuml Part1_StudyHub_ClassDiagram
+!pragma layout smetana
+title Part 1 - Campus Study Room Booking Hub (Class Diagram)
+
+skinparam classAttributeIconSize 0
+skinparam class {
+  BackgroundColor White
+  BorderColor Black
+}
+
+class StudyHubDriver {
+  + main(args) : void
+}
+
+class StudyHubFacade {
+  - bookingService : BookingApplicationService
+  - waitlist : WaitlistService
+  + registerRoom() : Room
+  + book() : Booking
+  + cancel(bookingId) : void
+  + undo() : boolean
+  + checkIn(bookingId) : void
+  + complete(bookingId) : void
+}
+
+class BookingApplicationService {
+  + book() : Booking
+  + cancel(bookingId) : void
+  + undo() : boolean
+  + checkIn(bookingId) : void
+  + complete(bookingId) : void
+}
+
+class RoomAddonComposer {
+  + {static} compose() : RoomService
+}
+
+class StudyHubConfig <<Singleton>> {
+  + getInstance() : StudyHubConfig
+}
+
+class RoomFactory <<Factory>> {
+  + createRoom(type, id, name) : Room
+}
+
+abstract class Room {
+  - id : String
+  - name : String
+  - available : boolean
+}
+
+class QuietRoom
+class GroupRoom
+class MultimediaRoom
+
+class BookingRequest
+class BookingRequestBuilder {
+  + userId()
+  + roomId()
+  + start()
+  + end()
+  + role()
+  + build() : BookingRequest
+}
+
+interface PricingStrategy <<Strategy>> {
+  + price() : double
+}
+
+class StudentPricing
+class FacultyPricing
+class PeakHourPricing
+
+interface RoomService <<Decorator>> {
+  + getDescription() : String
+  + getCost() : double
+}
+
+class BasicRoomService
+class ProjectorAddon
+class WhiteboardAddon
+class CateringAddon
+
+interface Command <<Command>> {
+  + execute() : void
+  + undo() : void
+}
+
+class BookRoomCommand
+class CancelBookingCommand
+
+class CommandInvoker {
+  + execute(cmd) : void
+  + undo() : boolean
+}
+
+class Booking
+
+interface BookingState <<State>>
+
+class IdleState
+class PendingState
+class ConfirmedState
+class CheckedInState
+class CompletedState
+class CancelledState
+
+class BookingSubject <<Observer>>
+interface BookingObserver
+class WaitlistService
+class ConsoleNotifier
+
+StudyHubDriver --> StudyHubFacade
+StudyHubFacade --> BookingApplicationService
+StudyHubFacade --> StudyHubConfig
+StudyHubFacade --> RoomFactory
+BookingApplicationService --> RoomAddonComposer
+BookingApplicationService --> CommandInvoker
+CommandInvoker --> Command
+BookRoomCommand ..|> Command
+CancelBookingCommand ..|> Command
+RoomFactory --> Room
+QuietRoom --|> Room
+GroupRoom --|> Room
+MultimediaRoom --|> Room
+BookingRequestBuilder --> BookingRequest : builds
+StudentPricing ..|> PricingStrategy
+FacultyPricing ..|> PricingStrategy
+PeakHourPricing ..|> PricingStrategy
+BasicRoomService ..|> RoomService
+ProjectorAddon ..|> RoomService
+WhiteboardAddon ..|> RoomService
+CateringAddon ..|> RoomService
+ProjectorAddon --> RoomService : wraps
+Booking --> BookingState
+IdleState ..|> BookingState
+PendingState ..|> BookingState
+ConfirmedState ..|> BookingState
+CheckedInState ..|> BookingState
+CompletedState ..|> BookingState
+CancelledState ..|> BookingState
+BookingSubject --> BookingObserver
+WaitlistService ..|> BookingObserver
+ConsoleNotifier ..|> BookingObserver
+
+@enduml

@@ -1,0 +1,62 @@
+@startuml Part2_Sequence_CheckAlert
+title Part 2 — Check City Alert Sequence
+
+skinparam defaultFontName Arial
+autonumber
+
+actor Client
+participant AlertController as API
+participant AlertOrchestratorFacade as Facade
+participant CachingWeatherProviderProxy as Proxy
+participant OpenMeteoWeatherAdapter as Adapter
+participant AlertEvaluationService as Eval
+participant TemperatureThresholdSubject as Subject
+participant AlertFactory as Factory
+participant AlertPublisher as Publisher
+participant AlertConsumer as Consumer
+participant ChannelNotificationSender as Sender
+participant NotificationChannel as Channel
+
+Client -> API : POST /api/alerts/check/{city}
+activate API
+API -> Facade : checkCity(city)
+activate Facade
+Facade -> Proxy : fetchCurrent(city, lat, lon)
+activate Proxy
+alt cache miss
+  Proxy -> Adapter : fetchCurrent(...)
+  activate Adapter
+  Adapter -> Adapter : HTTP Open-Meteo
+  Adapter --> Proxy : WeatherSnapshot
+  deactivate Adapter
+end
+Proxy --> Facade : WeatherSnapshot
+deactivate Proxy
+Facade -> Eval : evaluateAndPublish(city, snapshot, subs)
+activate Eval
+Eval -> Subject : evaluateAndNotify(...)
+Subject --> Eval : crossed?
+alt threshold crossed
+  Eval -> Factory : createForThreshold(...)
+  Factory --> Eval : WeatherAlert
+  Eval -> Publisher : publish(alert)
+  activate Publisher
+  Publisher -> Consumer : onAlert(alert)
+  activate Consumer
+  Consumer -> Sender : deliver(alert)
+  activate Sender
+  Sender -> Channel : send(formatted)
+  Channel --> Sender
+  deactivate Sender
+  Consumer --> Publisher
+  deactivate Consumer
+  deactivate Publisher
+end
+Eval --> Facade : List<WeatherAlert>
+deactivate Eval
+Facade --> API : alerts
+deactivate Facade
+API --> Client : AlertCheckResponse
+deactivate API
+
+@enduml
